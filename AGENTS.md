@@ -211,6 +211,17 @@ npx tsc --noEmit && npx eslint . && npm test && npm run build
 config explains. `npm test` runs `node:test` through `tsx` — tests live in
 `tests/`, one file per module, at the same path as the module it tests.
 
+## Keeping remote and quality in sync
+
+- **Regularly push to `origin`** as soon as a logical unit of work is committed
+  and verified — do not leave finished changes sitting locally unpushed.
+- **Run the test and verification suite** (`npx tsc --noEmit && npx eslint . && npm test && npm run build`)
+  before every commit and push, and check `npm audit --omit=dev` when touching
+  dependencies so CI and security checks stay green.
+- Push only to `origin` (`dino-keskic/agent-master-3000.git`), never to
+  `archive`, and when releasing push only the single new tag rather than
+  `git push --tags`.
+
 ## Commit messages
 
 [Conventional Commits](https://www.conventionalcommits.org/): `type(scope): summary`,
