@@ -1,8 +1,12 @@
 import React, { useState } from 'react';
 import { Modal, ScrollArea } from '@mantine/core';
-import { AlertTriangle, Bell, FolderOpen, Layers, Settings, Terminal } from 'lucide-react';
+import { AudioLines, AlertTriangle, Bell, FolderOpen, Layers, Settings, Terminal } from 'lucide-react';
 import { Banner, SegmentedControl, Surface } from '../ui';
+import { VoiceConversation } from '../../voice/useVoiceConversation';
+import { DesktopBridgeController } from '../../app/useDesktopBridge';
+import { VoiceSettingsControls } from '../voice/VoiceSettingsControls';
 import { ConfigLayerList } from './ConfigLayerList';
+import { DesktopBackgroundSettings } from './DesktopBackgroundSettings';
 import { LocationList } from './LocationList';
 import { OpenCodeEnvEditor } from './OpenCodeEnvEditor';
 import { RestartNotice } from './RestartNotice';
@@ -14,7 +18,7 @@ import { Setup } from './useSetup';
  * environment.
  */
 
-type SettingsTab = 'locations' | 'alerts' | 'opencode';
+type SettingsTab = 'locations' | 'voice' | 'alerts' | 'opencode';
 
 interface SettingsModalProps {
   opened: boolean;
@@ -22,12 +26,26 @@ interface SettingsModalProps {
   setup: Setup;
   /** The desktop-alert section, which is wired to the inbox rather than the setup. */
   alerts?: React.ReactNode;
+  voice?: VoiceConversation;
+  desktop?: DesktopBridgeController | null;
 }
 
-export const SettingsModal: React.FC<SettingsModalProps> = ({ opened, onClose, setup, alerts }) => {
+export const SettingsModal: React.FC<SettingsModalProps> = ({
+  opened,
+  onClose,
+  setup,
+  alerts,
+  voice,
+  desktop = null
+}) => {
   const { report, error } = setup;
   const [tab, setTab] = useState<SettingsTab>('locations');
-  const activeTab: SettingsTab = tab === 'alerts' && !alerts ? 'locations' : tab;
+  const activeTab: SettingsTab =
+    tab === 'alerts' && !alerts
+      ? 'locations'
+      : tab === 'voice' && !voice
+        ? 'locations'
+        : tab;
   const issueCount = report?.locations.filter((l) => l.severity !== 'ok').length ?? 0;
 
   return (
@@ -60,6 +78,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ opened, onClose, s
                 icon: <FolderOpen className="w-3.5 h-3.5" />,
                 ...(issueCount > 0 ? { count: issueCount } : {})
               },
+              ...(voice
+                ? [{ value: 'voice' as const, label: 'Voice', icon: <AudioLines className="w-3.5 h-3.5" /> }]
+                : []),
               ...(alerts
                 ? [{ value: 'alerts' as const, label: 'Alerts', icon: <Bell className="w-3.5 h-3.5" /> }]
                 : []),
@@ -85,6 +106,39 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ opened, onClose, s
               </Banner>
             )}
             {report && <RestartNotice setup={setup} />}
+
+            {activeTab === 'voice' && voice && (
+              <>
+                <Surface level="s2" border="default" radius="lg" className="p-4 flex flex-col gap-3">
+                  <SectionTitle icon={<AudioLines className="w-3.5 h-3.5" />}>
+                    Voice & preview
+                  </SectionTitle>
+                  <p className="m-0 text-[12px] text-ink-3 leading-relaxed">
+                    Click play beside any voice to listen before selecting it. Speed defaults to{' '}
+                    <code className="font-mono text-ink-2">1x</code>.
+                  </p>
+                  <VoiceSettingsControls
+                    voiceId={voice.voiceId}
+                    speed={voice.speed}
+                    autoAnnounce={voice.autoAnnounce}
+                    previewingVoiceId={voice.previewingVoiceId}
+                    loadingPreviewVoiceId={voice.loadingPreviewVoiceId}
+                    previewError={voice.previewError}
+                    onSelectVoice={voice.setVoiceId}
+                    onPreviewVoice={voice.previewVoice}
+                    onSelectSpeed={voice.setSpeed}
+                    onToggleAutoAnnounce={voice.setAutoAnnounce}
+                  />
+                </Surface>
+
+                <Surface level="s2" border="default" radius="lg" className="p-4 flex flex-col gap-3">
+                  <SectionTitle icon={<Terminal className="w-3.5 h-3.5" />}>
+                    Background mode & global shortcut
+                  </SectionTitle>
+                  <DesktopBackgroundSettings desktop={desktop} />
+                </Surface>
+              </>
+            )}
 
             {activeTab === 'alerts' && alerts && (
               <Surface level="s2" border="default" radius="lg" className="p-4 flex flex-col gap-3">

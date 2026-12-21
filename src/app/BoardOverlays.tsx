@@ -16,10 +16,13 @@ import { SessionImportModal } from '../components/import/SessionImportModal';
 import { SpendPanel } from '../components/spend/SpendPanel';
 import { TaskWorkspace } from '../components/split/TaskWorkspace';
 import { ArchivePanel } from '../components/archive/ArchivePanel';
+import { WorktreesPanel } from '../components/worktree/WorktreesPanel';
 import { ReviewNotesDrawer } from '../components/notes/ReviewNotesDrawer';
 import { SettingsModal } from '../components/setup/SettingsModal';
 import { Setup } from '../components/setup/useSetup';
 import { StudioPage } from '../components/studio/StudioPage';
+import { VoiceControl, VoiceConversation } from '../voice/useVoiceConversation';
+import { DesktopBridgeController } from './useDesktopBridge';
 
 /**
  * Everything that opens over the board. None of it is on screen at rest, and
@@ -39,6 +42,9 @@ interface BoardOverlaysProps {
   columnTaskCounts: Record<string, number>;
   /** What each task on the board has changed on disk, for the Changes tab's badge. */
   changes: Record<string, TaskChangeSummary>;
+  voice?: VoiceControl;
+  voiceConversation?: VoiceConversation;
+  desktop?: DesktopBridgeController | null;
   /** A session just imported: put it on the board and open it. */
   onTaskArrived: (task: BoardTask) => void;
 }
@@ -53,6 +59,9 @@ export const BoardOverlays: React.FC<BoardOverlaysProps> = ({
   setup,
   columnTaskCounts,
   changes,
+  voice,
+  voiceConversation,
+  desktop,
   onTaskArrived
 }) => {
   const { settings, projects, models, agents } = board;
@@ -113,10 +122,25 @@ export const BoardOverlays: React.FC<BoardOverlaysProps> = ({
         onRestore={actions.restoreTask}
       />
 
+      <WorktreesPanel
+        opened={overlays.worktrees.opened}
+        onClose={overlays.worktrees.close}
+        onSelectTask={(taskId) => {
+          const task = board.tasks.find((item) => item.id === taskId);
+          if (task) selection.select(task);
+        }}
+        onOpenSettings={() => {
+          overlays.worktrees.close();
+          overlays.settings.open();
+        }}
+      />
+
       <SettingsModal
         opened={overlays.settings.opened}
         onClose={overlays.settings.close}
         setup={setup}
+        voice={voiceConversation}
+        desktop={desktop}
         alerts={
           <DesktopAlerts
             settings={alertSettings}
@@ -149,6 +173,7 @@ export const BoardOverlays: React.FC<BoardOverlaysProps> = ({
         projects={projects}
         actions={actions}
         changes={changes}
+        voice={voice}
         onApplyTask={board.applySnapshot}
       />
 

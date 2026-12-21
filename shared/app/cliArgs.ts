@@ -12,6 +12,12 @@ export interface CliOptions {
   host?: string;
   dataDir?: string;
   config?: string;
+  /** Spawn the server detached in the background and exit. */
+  background: boolean;
+  /** Print whether a background board process is running and exit. */
+  status: boolean;
+  /** Stop the background board process and exit. */
+  stop: boolean;
   /** Print where everything is, and whether it is there, then exit. */
   paths: boolean;
   help: boolean;
@@ -37,7 +43,14 @@ function parsePort(raw: string): number | null {
 
 /** `argv` without the node binary and script, i.e. `process.argv.slice(2)`. */
 export function parseCliArgs(argv: readonly string[]): CliParse {
-  const options: CliOptions = { paths: false, help: false, version: false };
+  const options: CliOptions = {
+    background: false,
+    status: false,
+    stop: false,
+    paths: false,
+    help: false,
+    version: false
+  };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i] ?? '';
     if (arg === '--help' || arg === '-h') {
@@ -50,6 +63,18 @@ export function parseCliArgs(argv: readonly string[]): CliParse {
     }
     if (arg === '--paths') {
       options.paths = true;
+      continue;
+    }
+    if (arg === '--background' || arg === '--daemon' || arg === '-d') {
+      options.background = true;
+      continue;
+    }
+    if (arg === '--status') {
+      options.status = true;
+      continue;
+    }
+    if (arg === '--stop') {
+      options.stop = true;
       continue;
     }
 
@@ -69,6 +94,10 @@ export function parseCliArgs(argv: readonly string[]): CliParse {
       options[key] = value;
     }
   }
+  const modes = [options.background, options.status, options.stop].filter(Boolean).length;
+  if (modes > 1) {
+    return { ok: false, error: 'use only one of --background, --status, or --stop' };
+  }
   return { ok: true, options };
 }
 
@@ -86,6 +115,9 @@ Options:
       --config <file>   The setup file the settings panel writes: the data
                         folder and where OpenCode is (default
                         ~/.config/agent-master-3000/config.json, env AGENT_MASTER_CONFIG)
+  -d, --background      Run detached in the background (logs to <data-dir>/board.log)
+      --status          Check whether the background board is running, and exit
+      --stop            Stop the background board process, and exit
       --paths           Show where the board and OpenCode are, and exit
   -h, --help            Show this help
   -v, --version         Show the version

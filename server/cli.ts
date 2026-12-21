@@ -1,7 +1,9 @@
 import fs from 'fs';
 import path from 'path';
+import { fileURLToPath } from 'url';
 import { cliHelp, parseCliArgs } from '../shared/app/cliArgs.js';
-import { PACKAGE_ROOT, PRODUCTION_PORT } from './app/appPaths.js';
+import { dataDir, PACKAGE_ROOT, PRODUCTION_PORT } from './app/appPaths.js';
+import { getDaemonStatus, startDaemon, stopDaemon } from './app/daemon.js';
 
 /**
  * The entry point of the built app — what `agent-master-3000` and `npm start` run, and
@@ -22,7 +24,8 @@ function packageVersion(): string {
   }
 }
 
-const parsed = parseCliArgs(process.argv.slice(2));
+const rawArgs = process.argv.slice(2);
+const parsed = parseCliArgs(rawArgs);
 if (!parsed.ok) {
   console.error(`agent-master-3000: ${parsed.error}\nRun 'agent-master-3000 --help' for usage.`);
   process.exit(2);
@@ -52,6 +55,48 @@ if (options.paths) {
   const report = setupReport();
   console.log(formatSetupReport(report));
   process.exit(setupSeverity(report.locations) === 'error' ? 1 : 0);
+}
+
+const activeDataDir = dataDir();
+const activeHost = process.env.HOST || '127.0.0.1';
+const activePort = Number(process.env.PORT) || PRODUCTION_PORT;
+const activeUrl = `http://${activeHost}:${activePort}`;
+
+if (options.status) {
+  const status = getDaemonStatus(activeDataDir);
+  if (status.running) {
+    console.log(`agent-master-3000 is running in the background (pid ${status.pid}) at ${activeUrl}`);
+    console.log(`Log: ${status.logFile}`);
+    process.exit(0);
+  }
+  console.log('agent-master-3000 is not running in the background.');
+  process.exit(1);
+}
+
+if (options.stop) {
+  const result = await stopDaemon(activeDataDir);
+  if (result.stopped) {
+    console.log(`Stopped background agent-master-3000 (pid ${result.pid}).`);
+    process.exit(0);
+  }
+  if (result.pid !== null) {
+    console.error(`Timed out waiting for agent-master-3000 (pid ${result.pid}) to stop.`);
+    process.exit(1);
+  }
+  console.log('No background agent-master-3000 process is running.');
+  process.exit(0);
+}
+
+if (options.background) {
+  const scriptPath = process.argv[1] || fileURLToPath(import.meta.url);
+  const started = startDaemon({ dir: activeDataDir, scriptPath, argv: rawArgs, env: process.env });
+  if (started.alreadyRunning) {
+    console.log(`agent-master-3000 is already running in the background (pid ${started.pid}) at ${activeUrl}`);
+  } else {
+    console.log(`Started agent-master-3000 in the background (pid ${started.pid}) at ${activeUrl}`);
+  }
+  console.log(`Log: ${started.logFile}`);
+  process.exit(0);
 }
 
 await import('./index.js');

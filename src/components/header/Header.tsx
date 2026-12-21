@@ -1,12 +1,14 @@
 import React from 'react';
 import { Tooltip } from '@mantine/core';
-import { Bell, BellOff, Bot, Plus, Search, X } from 'lucide-react';
+import { AudioLines, Bell, BellOff, Bot, Plus, Search, X } from 'lucide-react';
 import { TaskRunState } from '../../../shared/types';
 import { BoardLoadPhase, connectionLabel } from '../../../shared/board/load';
 import { ProjectFilterChip } from '../../../shared/board/projectFilter';
 import { attentionLabel } from '../../../shared/attention/attention';
 import { formatUsd } from '../../../shared/sessions/cost';
 import { Severity } from '../../../shared/setup/report';
+import { VOICE_SHORTCUT_LABEL } from '../../../shared/voice/voiceShortcut';
+import { VoicePhase } from '../../voice/useVoiceConversation';
 import { LogoMark } from '../brand/LogoMark';
 import { BoardMenu } from './BoardMenu';
 import { ViewMenu, ViewToggle } from './ViewMenu';
@@ -50,6 +52,12 @@ interface HeaderProps {
   managerState?: TaskRunState;
   onOpenManager: () => void;
 
+  /** Local hands-free voice conversation toggle. */
+  voiceActive: boolean;
+  voicePhase: VoicePhase;
+  voiceShortcutHint?: string;
+  onToggleVoice: () => void;
+
   /** This week's board-wide spend, once it has been read. */
   weekSpend?: number;
   spendReady?: boolean;
@@ -63,6 +71,7 @@ interface HeaderProps {
   onOpenSkills: () => void;
   onOpenColumnEditor: () => void;
   onOpenArchive: () => void;
+  onOpenWorktrees: () => void;
   onOpenSessionImport: () => void;
   onOpenSettings: () => void;
 }
@@ -180,6 +189,35 @@ export const Header: React.FC<HeaderProps> = (props) => {
             )}
           </button>
         </Tooltip>
+        <Tooltip
+          label={
+            props.voiceActive
+              ? `Stop local voice conversation (${props.voiceShortcutHint ?? VOICE_SHORTCUT_LABEL})`
+              : `Start hands-free local voice conversation (${props.voiceShortcutHint ?? VOICE_SHORTCUT_LABEL})`
+          }
+          withArrow
+        >
+          <button
+            type="button"
+            className={`hdr-btn${props.voiceActive ? ' is-on' : ''}`}
+            aria-label="Voice chat"
+            aria-pressed={props.voiceActive}
+            onClick={props.onToggleVoice}
+          >
+            <AudioLines className="w-3.5 h-3.5" />
+            <span className="topbar-wide">Voice</span>
+            {props.voiceActive && (
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  props.voicePhase === 'speaking' || props.voicePhase === 'thinking'
+                    ? 'bg-acc-fg animate-pulse'
+                    : 'bg-ok'
+                }`}
+                aria-hidden="true"
+              />
+            )}
+          </button>
+        </Tooltip>
         <Tooltip label="What the board has cost this week — open the spend report" withArrow>
           <button type="button" className="hdr-btn" onClick={props.onOpenSpend}>
             {props.spendReady ? formatUsd(props.weekSpend) || '$0.00' : 'Spend'}
@@ -196,6 +234,7 @@ export const Header: React.FC<HeaderProps> = (props) => {
           onOpenSkills={props.onOpenSkills}
           onOpenColumnEditor={props.onOpenColumnEditor}
           onOpenArchive={props.onOpenArchive}
+          onOpenWorktrees={props.onOpenWorktrees}
           onOpenSessionImport={props.onOpenSessionImport}
           onOpenSettings={props.onOpenSettings}
         />

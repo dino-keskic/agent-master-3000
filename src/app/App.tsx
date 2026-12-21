@@ -6,11 +6,14 @@ import { collectBoardComments, countBoardComments } from '../../shared/review/bo
 import { desktopAlertWarning } from '../../shared/notifications/delivery';
 import { attentionItems } from '../../shared/attention/attention';
 import { setupSeverity } from '../../shared/setup/report';
+import { formatAcceleratorLabel } from '../../shared/desktop/background';
+import { voiceShortcutLabel } from '../../shared/voice/voiceShortcut';
 import { useBoardData } from './useBoardData';
 import { useBoardKeys } from './useBoardKeys';
 import { useBoardNotifications } from './notifications/useBoardNotifications';
 import { useBoardOverlays } from './useBoardOverlays';
 import { useBoardSettings } from './useBoardSettings';
+import { useDesktopBridge } from './useDesktopBridge';
 import { useProjectFilter } from './useProjectFilter';
 import { useTaskViewFilter } from './useTaskViewFilter';
 import { useOnboarding } from './useOnboarding';
@@ -30,6 +33,9 @@ import { NeedsYouStrip } from '../components/attention/NeedsYouStrip';
 import { WelcomeScreen } from '../components/onboarding/WelcomeScreen';
 import { ConfigStaleNotice } from '../components/setup/ConfigStaleNotice';
 import { useSetup } from '../components/setup/useSetup';
+import { VoiceDock } from '../components/voice/VoiceDock';
+import { VoiceControl, useVoiceConversation } from '../voice/useVoiceConversation';
+import { useVoiceShortcut } from '../voice/useVoiceShortcut';
 
 /**
  * The board.
@@ -43,6 +49,7 @@ import { useSetup } from '../components/setup/useSetup';
 
 export const App: React.FC = () => {
   const board = useBoardData();
+  const desktop = useDesktopBridge();
   const { projects, settings, models, agents } = board;
 
   // The drawer and the notifications see every task; the kanban and its counts
@@ -62,6 +69,19 @@ export const App: React.FC = () => {
     refresh: board.refresh
   });
 
+  const openTaskId = selection.focusedId ?? selection.openTaskIds[0];
+  const voice = useVoiceConversation({
+    tasks: board.tasks,
+    focusedTaskId: openTaskId,
+    openTaskIds: selection.openTaskIds,
+    subscribeSocket: board.subscribeSocket,
+    applySnapshot: board.applySnapshot
+  });
+  const quietTaskIds = useMemo(
+    () => (voice.active && voice.targetTask ? [voice.targetTask.id] : []),
+    [voice.active, voice.targetTask]
+  );
+
   const sessionCounts = useMemo(() => activityCounts(boardSessionActivity(board.tasks)), [board.tasks]);
   const notifications = useBoardNotifications({
     tasks: board.tasks,
@@ -69,7 +89,8 @@ export const App: React.FC = () => {
     settings: settings.notifications,
     updateSettings: boardSettings.updateSettings,
     onOpenTask: selection.open,
-    openTaskIds: selection.openTaskIds
+    openTaskIds: selection.openTaskIds,
+    quietTaskIds
   });
 
   // A task you just wrote is what you are about to watch, so it opens
@@ -85,7 +106,7 @@ export const App: React.FC = () => {
 
   // One draft for both ways in: the new-task sheet, and a line typed into the
   // palette, which lands with the same defaults in the same place.
-  const draft = useNewTaskDraft(settings, projects, createAndOpenTask);
+  const draft = useNewTaskDraft(settings, projects, board.tasks, createAndOpenTask);
   const palette = usePalette();
   const { toggleColorScheme } = useMantineColorScheme();
 
@@ -94,7 +115,6 @@ export const App: React.FC = () => {
 
   // A panel over the board owns the keyboard, and so does the manager's chat,
   // which is open but is not one of the tasks the walk moves through.
-  const openTaskId = selection.focusedId ?? selection.openTaskIds[0];
   const focusedTaskId = useBoardKeys({
     tasks: view.visibleTasks,
     listed: tasks,
@@ -114,6 +134,27 @@ export const App: React.FC = () => {
   const attention = useMemo(() => attentionItems(tasks, notifications.inbox), [tasks, notifications.inbox]);
   const load = useBoardLoadState(board);
   const onboarding = useOnboarding(board.hasLoaded, projects, tasks, settings.selectedProjectId);
+  const desktopShortcut = useMemo(
+    () =>
+      desktop
+        ? {
+            globalShortcutRegistered: desktop.state.globalShortcutRegistered,
+            onToggleVoice: desktop.onToggleVoice
+          }
+        : null,
+    [desktop]
+  );
+  useVoiceShortcut(load.showBoard && !onboarding.showing, voice.toggle, desktopShortcut);
+  const shortcutLabel = desktop
+    ? formatAcceleratorLabel(desktop.state.settings.globalVoiceShortcut, desktop.state.platform)
+    : voiceShortcutLabel(typeof navigator !== 'undefined' ? navigator.platform : undefined);
+  React.useEffect(() => {
+    desktop?.reportVoiceState({ active: voice.active, phase: voice.phase, muted: voice.muted });
+  }, [desktop, voice.active, voice.phase, voice.muted]);
+  const voiceControl = useMemo<VoiceControl>(
+    () => ({ active: voice.active, phase: voice.phase, onToggle: voice.toggle }),
+    [voice.active, voice.phase, voice.toggle]
+  );
 
   const openCommentsCount = useMemo(() => {
     return countBoardComments(collectBoardComments(tasks)).open;
@@ -184,6 +225,10 @@ export const App: React.FC = () => {
         onOpenNotifications={notifications.openPanel}
         managerState={manager.state}
         onOpenManager={manager.open}
+        voiceActive={voice.active}
+        voicePhase={voice.phase}
+        voiceShortcutHint={shortcutLabel}
+        onToggleVoice={voice.toggle}
         weekSpend={board.spend?.week.cost}
         spendReady={board.spend != null}
         onOpenSpend={overlays.spend.open}
@@ -195,6 +240,7 @@ export const App: React.FC = () => {
         onOpenSkills={() => overlays.studio.openPage('skills')}
         onOpenColumnEditor={overlays.columnEditor.open}
         onOpenArchive={overlays.archive.open}
+        onOpenWorktrees={overlays.worktrees.open}
         onOpenSessionImport={overlays.sessionImport.open}
         onOpenSettings={overlays.settings.open}
       />
@@ -264,8 +310,10 @@ export const App: React.FC = () => {
           onOpenSkills={() => overlays.studio.openPage('skills')}
           onOpenColumnEditor={overlays.columnEditor.open}
           onOpenArchive={overlays.archive.open}
+          onOpenWorktrees={overlays.worktrees.open}
           onOpenSessionImport={overlays.sessionImport.open}
           onOpenSettings={overlays.settings.open}
+          onToggleVoice={voice.toggle}
           onToggleTheme={toggleColorScheme}
         />
       )}
@@ -293,8 +341,13 @@ export const App: React.FC = () => {
         setup={setup}
         columnTaskCounts={columnTaskCounts}
         changes={view.changes}
+        voice={voiceControl}
+        voiceConversation={voice}
+        desktop={desktop}
         onTaskArrived={showArrivedTask}
       />
+
+      {voice.active && <VoiceDock voice={voice} tasks={tasks} onSelectTask={selection.select} />}
     </div>
   );
 };
