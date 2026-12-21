@@ -136,6 +136,30 @@ export function dragHasFiles(types: readonly string[] | undefined): boolean {
   return !!types && Array.from(types).includes('Files');
 }
 
+/**
+ * Which files from a paste event should be attached instead of letting the
+ * textarea paste text.
+ *
+ * Copying formatted text from many Mac apps (Notes, Mail, Word, Excel, Slack,
+ * browsers) puts both `text/plain` and a rendered image (or synthetic file) on
+ * the clipboard. Swallowing those pastes into image attachments or file errors
+ * breaks pasting text: when `plainText` is present and isn't just the name of a
+ * copied media file (as Finder puts on the pasteboard when you copy `shot.png`),
+ * leave the paste to the textarea.
+ */
+export function selectPastedAttachments<T extends { name: string; type: string }>(
+  files: readonly T[],
+  plainText: string
+): T[] {
+  if (files.length === 0) return [];
+  const media = files.filter((file) => isSupportedImageType(file.type) || isVideoType(file.type));
+  const trimmed = plainText.trim();
+  if (!trimmed) return media.length > 0 ? media : Array.from(files);
+  if (media.length === 0) return [];
+  const matchesMediaFilename = media.some((file) => file.name.trim().toLowerCase() === trimmed.toLowerCase());
+  return matchesMediaFilename ? media : [];
+}
+
 /** A `data:` URL split into the two halves an upload needs. */
 export function parseImageDataUrl(value: string): { mimeType: string; base64: string } | null {
   const match = /^data:([^;,]+);base64,(.*)$/s.exec(value.trim());

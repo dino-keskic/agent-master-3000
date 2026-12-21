@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { FileItem, MentionItem } from '../../../shared/trackers/mentions';
 import { SlashCommand } from '../../../shared/composer/slashCommands';
 import { api } from '../../api';
@@ -24,16 +24,23 @@ export interface MenuLookups {
 
 /**
  * The agent's own commands and skills come off disk, so they can be listed
- * before there is a session to announce them.
+ * before there is a session to announce them, and refreshed silently when `/`
+ * opens in case skills or commands were changed in Studio.
  */
-function useAgentCommands(cwd: string | undefined): SlashCommand[] {
+function useAgentCommands(cwd: string | undefined, refresh: boolean): SlashCommand[] {
   const [agentCommands, setAgentCommands] = useState<SlashCommand[]>([]);
+  const loadedForRef = useRef<string | null>(null);
 
   useEffect(() => {
+    const target = cwd || '';
+    if (!refresh && loadedForRef.current === target) return;
     let cancelled = false;
-    api.agentCommands(cwd || '')
+    api.agentCommands(target)
       .then((result) => {
-        if (!cancelled) setAgentCommands(result.commands);
+        if (!cancelled) {
+          loadedForRef.current = target;
+          setAgentCommands(result.commands);
+        }
       })
       .catch(() => {
         if (!cancelled) setAgentCommands([]);
@@ -41,13 +48,14 @@ function useAgentCommands(cwd: string | undefined): SlashCommand[] {
     return () => {
       cancelled = true;
     };
-  }, [cwd]);
+  }, [cwd, refresh]);
 
   return agentCommands;
 }
 
 export function useMenuLookups(
   searching: boolean,
+  slashOpen: boolean,
   query: string,
   cwd: string | undefined
 ): MenuLookups {
@@ -55,7 +63,7 @@ export function useMenuLookups(
   const [mentions, setMentions] = useState<MentionItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | undefined>();
-  const agentCommands = useAgentCommands(cwd);
+  const agentCommands = useAgentCommands(cwd, slashOpen);
 
   // Warms the server's ticket cache, so the first `@` is not the slow one.
   useEffect(() => {

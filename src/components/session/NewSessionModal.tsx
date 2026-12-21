@@ -14,7 +14,7 @@ import { SessionProjectFields } from './SessionProjectFields';
 /** Starting a second conversation on a task — forked from one, or empty. */
 
 const MODAL_STYLES = {
-  content: { backgroundColor: 'var(--glass-pane)', color: 'rgb(var(--c-ink))' },
+  content: { backgroundColor: 'var(--glass-pane)', color: 'rgb(var(--c-ink))', overflow: 'visible' },
   header: { backgroundColor: 'rgb(var(--c-surface))', borderBottom: '1px solid rgb(var(--c-line))' },
   body: { backgroundColor: 'transparent', padding: '16px' }
 } as const;

@@ -5,6 +5,7 @@ import { codeModeCalls } from '../../shared/agent/codeMode.js';
 import { turnAttributionFromMessage } from '../../shared/turns/attribution.js';
 import { MAX_SAY_TEXT } from '../../shared/task/logWrites.js';
 import { mediaPartToMarkdown } from '../../shared/transcript/media.js';
+import { stripVoicePrompt } from '../../shared/voice/voicePrompt.js';
 import { parseSessionModel } from './models.js';
 import { readDb } from './db.js';
 import { SubagentResolver, subagentResolver } from './subagentLinks.js';
@@ -83,6 +84,19 @@ function readPartWindow(db: DatabaseSync, sessionId: string, since: number): Par
     const owners = db.prepare(
       `SELECT id, data FROM message WHERE id IN (${ownerPlaceholders})`
     ).all(...ownerIds) as { id: string; data: string }[];
+    if (
+      since === 0
+      && recent.length >= 3
+      && owners.length >= 2
+      && recent.length > owners.length
+      && owners.every((row) => {
+        try { return JSON.parse(row.data)?.role === 'user'; } catch { return false; }
+      })
+    ) {
+      console.warn(
+        `[OpenCode DB] ${sessionId}: ${recent.length} recent messages yielded ${parts.length} parts across ${owners.length} user message(s) — assistant parts may use an unmapped shape`
+      );
+    }
     const messageData = new Map(owners.map((row) => [row.id, row.data]));
 
     return {
@@ -95,7 +109,8 @@ function readPartWindow(db: DatabaseSync, sessionId: string, since: number): Par
         messageData: messageData.get(part.message_id) || '{}'
       }))
     };
-  } catch {
+  } catch (e) {
+    console.warn('[OpenCode DB] readPartWindow failed:', e);
     return { rows: [], watermark: since };
   }
 }
@@ -119,6 +134,8 @@ function parsePartRow(row: PartRow): ParsedPart | undefined {
 function textLog(id: string, messageId: string, { part, message, timestamp }: ParsedPart): TaskLogItem | undefined {
   if (typeof part.text !== 'string' || !part.text.trim()) return undefined;
   const isUser = message?.role === 'user';
+  const rawText = isUser ? stripVoicePrompt(part.text) : part.text;
+  if (!rawText.trim()) return undefined;
   const attr = isUser ? undefined : turnAttributionFromMessage(message);
   return {
     id,
@@ -126,7 +143,7 @@ function textLog(id: string, messageId: string, { part, message, timestamp }: Pa
     timestamp,
     type: isUser ? 'user_say' : 'agent_say',
     title: isUser ? 'User Prompt' : 'OpenCode Agent',
-    text: clipImportText(part.text, MAX_SAY_TEXT),
+    text: clipImportText(rawText, MAX_SAY_TEXT),
     metadata: attr && (attr.model || attr.agent || attr.thinkingLevel) ? { ...attr } : undefined
   };
 }

@@ -13,7 +13,10 @@ import {
   pickModelFile,
   parakeetDownloadProgress,
   pickVadFile,
-  speechLevel
+  resolveSpeechStatus,
+  shouldFallbackSpeech,
+  speechLevel,
+  type SpeechStatus
 } from '../../../shared/composer/dictation.js';
 
 test('joins recorded chunks in order', () => {
@@ -153,4 +156,21 @@ test('runs Parakeet on Apple Silicon with uv, whisper otherwise, and obeys SPEEC
 test('reads the weights download progress from Hugging Face’s bar', () => {
   assert.strictEqual(parakeetDownloadProgress('config.json: 100%|██| 3k\rmodel.safetensors:  12%|▎ |\rmodel.safetensors:  42%|█'), 0.42);
   assert.strictEqual(parakeetDownloadProgress('config.json: 100%|██████|'), undefined);
+});
+
+test('falls back to secondary speech engine only when primary errored/unavailable and secondary can run', () => {
+  const ready: SpeechStatus = { state: 'ready', model: 'whisper' };
+  const idle: SpeechStatus = { state: 'idle', model: 'whisper' };
+  const errored: SpeechStatus = { state: 'error', detail: 'Metal crash', model: 'parakeet' };
+  const unavailable: SpeechStatus = { state: 'unavailable', detail: 'not installed' };
+
+  assert.strictEqual(shouldFallbackSpeech({ state: 'idle', model: 'parakeet' }, idle), false);
+  assert.strictEqual(shouldFallbackSpeech(errored, idle), true);
+  assert.strictEqual(shouldFallbackSpeech(unavailable, ready), true);
+  assert.strictEqual(shouldFallbackSpeech(errored, unavailable), false);
+  assert.strictEqual(shouldFallbackSpeech(errored, errored), false);
+
+  assert.strictEqual(resolveSpeechStatus(errored, ready, false), ready);
+  assert.strictEqual(resolveSpeechStatus({ state: 'idle', model: 'parakeet' }, ready, true), ready);
+  assert.strictEqual(resolveSpeechStatus({ state: 'idle', model: 'parakeet' }, ready, false).model, 'parakeet');
 });

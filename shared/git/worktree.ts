@@ -110,20 +110,111 @@ export function worktreeBranch(slug: string): string {
   return `acp/${slug}`;
 }
 
-/** Where worktrees live: inside the repository, so anything scoped to it can reach them. */
+/** Legacy in-repo/sibling directory name, still recognized for existing checkouts. */
 export const WORKTREE_DIR = '.worktrees';
 
+function stripTrailingSlashes(p: string): string {
+  const trimmed = (p || '').trim();
+  return trimmed.length > 1 ? trimmed.replace(/[\\/]+$/, '') : trimmed;
+}
+
 /**
- * The folder a new worktree is cut into.
- *
- * Under the repository root rather than beside it: an agent — and every tool
- * with a permission boundary drawn round the project — can read and write
- * inside the checkout it was pointed at, and nothing outside it. Git is happy
- * to nest a worktree there, and `.git/info/exclude` keeps it out of status
- * without touching the repository's own `.gitignore`.
+ * Deterministic 6-character FNV-1a hex hash of a repo path, pure JS so
+ * browser and server agree without pulling in `node:crypto`.
  */
-export function worktreePath(repoRoot: string, slug: string): string {
-  return `${repoRoot.replace(/\/+$/, '')}/${WORKTREE_DIR}/${slug}`;
+function shortPathHash(input: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0').slice(0, 6);
+}
+
+/**
+ * Per-repository subfolder name under the central worktrees directory:
+ * `<repo-name>-<6-hex-hash>` so two repos with the same basename never collide.
+ */
+export function worktreeRepoBucket(repoRoot: string): string {
+  const normalized = stripTrailingSlashes(repoRoot);
+  const seg = normalized.split(/[\\/]/).filter(Boolean).pop() || 'repo';
+  const clean = seg
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, '-')
+    .replace(/^[-.]+|[-.]+$/g, '')
+    .slice(0, 40)
+    .replace(/[-.]+$/g, '');
+  return `${clean || 'repo'}-${shortPathHash(normalized)}`;
+}
+
+/** The folder inside `worktreesRoot` holding every checkout of `repoRoot`. */
+export function worktreeRepoDir(worktreesRoot: string, repoRoot: string): string {
+  return `${stripTrailingSlashes(worktreesRoot)}/${worktreeRepoBucket(repoRoot)}`;
+}
+
+/**
+ * The folder a new worktree is cut into: outside the repository, under the
+ * configured `worktreesRoot` (`<worktreesRoot>/<repoName>-<hash>/<slug>`).
+ */
+export function worktreePath(worktreesRoot: string, repoRoot: string, slug: string): string {
+  return `${worktreeRepoDir(worktreesRoot, repoRoot)}/${slug}`;
+}
+
+/**
+ * Extract the short worktree name from a cwd, whether it lives in the central
+ * worktrees directory, a legacy `.worktrees/` checkout, or OpenCode's own dir.
+ */
+export function worktreeNameFromPath(
+  cwd: string,
+  projectRoot?: string,
+  worktreesRoot?: string
+): string | undefined {
+  if (!cwd) return undefined;
+  const normalized = stripTrailingSlashes(cwd);
+  const root = projectRoot ? stripTrailingSlashes(projectRoot) : undefined;
+  if (root && normalized === root) return undefined;
+
+  if (worktreesRoot) {
+    const base = stripTrailingSlashes(worktreesRoot);
+    if (base && normalized.startsWith(`${base}/`)) {
+      const parts = normalized.slice(base.length + 1).split('/').filter(Boolean);
+      if (parts.length >= 2) return parts[1];
+    }
+  }
+
+  const central = /\/agent-master-3000\/worktrees\/[^/]+\/([^/]+)(?:\/|$)/.exec(normalized);
+  if (central) return central[1];
+
+  const legacy = /\.worktrees\/([^/]+)(?:\/|$)/.exec(normalized);
+  if (legacy) return legacy[1];
+
+  const oc = /\/opencode\/worktree\/[^/]+\/([^/]+)(?:\/|$)/.exec(normalized);
+  if (oc) return oc[1];
+
+  return undefined;
+}
+
+/**
+ * True when `cwd` is inside a worktree belonging to `repoRoot`, covering the
+ * central worktrees directory as well as legacy `.worktrees` layouts.
+ */
+export function isWorktreeOfRepo(cwd: string, repoRoot: string, worktreesRoot?: string): boolean {
+  const folder = stripTrailingSlashes(cwd);
+  const root = stripTrailingSlashes(repoRoot);
+  if (!folder || !root) return false;
+
+  if (worktreesRoot) {
+    const repoDir = worktreeRepoDir(worktreesRoot, root);
+    if (folder === repoDir || folder.startsWith(`${repoDir}/`)) return true;
+  }
+
+  const bucket = worktreeRepoBucket(root);
+  const escapedBucket = bucket.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  if (new RegExp(`/agent-master-3000/worktrees/${escapedBucket}(?:/|$)`).test(folder)) {
+    return true;
+  }
+
+  return folder.startsWith(`${root}/${WORKTREE_DIR}/`) || folder.startsWith(`${root}${WORKTREE_DIR}/`);
 }
 
 export interface WorktreeEntry {
@@ -186,4 +277,170 @@ export function parseGitPorcelain(out: string): string[] {
     if (filePath) files.push(filePath);
   }
   return files;
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function folderBasename(p: string): string {
+  const normalized = stripTrailingSlashes(p);
+  return normalized.split(/[\\/]/).filter(Boolean).pop() || normalized;
+}
+
+function matchesToken(haystack: string | undefined, slug: string): boolean {
+  if (!haystack || !slug) return false;
+  const pattern = new RegExp(`(?<![a-z0-9])${escapeRegExp(slug)}(?![a-z0-9])`, 'i');
+  return pattern.test(haystack);
+}
+
+export interface FindMatchingWorktreeOptions {
+  ticket?: { ref?: string; kind?: string };
+  prBranch?: string;
+  mainPath?: string;
+  taskCwds?: string[];
+}
+
+/**
+ * Find an existing usable checkout matching a linked ticket or GitHub PR.
+ *
+ * Checks in priority order: exact PR branch, PR branch folder, exact board
+ * branch/folder for the ticket, token match in branch/folder name, then any
+ * non-main checkout already used by a task linked to the same ticket/PR.
+ */
+export function findMatchingWorktree(
+  checkouts: WorktreeEntry[],
+  opts: FindMatchingWorktreeOptions
+): WorktreeEntry | undefined {
+  const usable = checkouts.filter((w) => !w.bare && !w.prunable);
+  if (usable.length === 0) return undefined;
+
+  const mainNorm = opts.mainPath ? stripTrailingSlashes(opts.mainPath) : undefined;
+  const isMain = (w: WorktreeEntry) => !!mainNorm && stripTrailingSlashes(w.path) === mainNorm;
+  const nonMain = usable.filter((w) => !isMain(w));
+
+  if (opts.prBranch) {
+    const exactPr = usable.find((w) => w.branch === opts.prBranch);
+    if (exactPr) return exactPr;
+
+    const folder = branchFolder(opts.prBranch);
+    if (folder) {
+      const byPrFolder = nonMain.find((w) => folderBasename(w.path) === folder);
+      if (byPrFolder) return byPrFolder;
+    }
+  }
+
+  const slug = opts.ticket?.ref ? ticketSlug(opts.ticket.ref, opts.ticket.kind) : undefined;
+  if (slug) {
+    const expectedBranch = worktreeBranch(slug).toLowerCase();
+    const exactTicket = nonMain.find(
+      (w) => w.branch?.toLowerCase() === expectedBranch || folderBasename(w.path).toLowerCase() === slug
+    );
+    if (exactTicket) return exactTicket;
+
+    const branchToken =
+      nonMain.find((w) => matchesToken(w.branch, slug))
+      || usable.find((w) => matchesToken(w.branch, slug));
+    if (branchToken) return branchToken;
+
+    const folderToken = nonMain.find((w) => matchesToken(folderBasename(w.path), slug));
+    if (folderToken) return folderToken;
+  }
+
+  if (opts.taskCwds && opts.taskCwds.length > 0) {
+    const wanted = new Set(opts.taskCwds.map(stripTrailingSlashes).filter(Boolean));
+    const byTask = nonMain.find((w) => wanted.has(stripTrailingSlashes(w.path)));
+    if (byTask) return byTask;
+  }
+
+  return undefined;
+}
+
+export type WorktreeAutoMode = 'none' | 'new' | 'existing';
+
+export interface ManualWorktreeChoice {
+  scopeKey: string;
+  createNew: boolean;
+  target?: string;
+}
+
+/**
+ * Identity of the current project + linked ticket/PR context so manual picker
+ * overrides stick while editing that item, and reset if the user switches
+ * project or links a different ticket/PR.
+ */
+export function worktreeScopeKey(
+  projectPath?: string,
+  ticket?: { ref?: string; kind?: string },
+  pr?: { repo: string; number: number }
+): string {
+  return [
+    stripTrailingSlashes(projectPath || ''),
+    pr ? `pr:${pr.repo.toLowerCase()}#${pr.number}` : '',
+    ticket?.ref ? `${ticket.kind || 'ticket'}:${ticket.ref.toLowerCase()}` : ''
+  ].join('|');
+}
+
+export interface ResolveWorktreeSelectionInput {
+  isRepo: boolean;
+  mainPath?: string;
+  projectPath?: string;
+  checkouts: WorktreeEntry[];
+  preferredPath?: string;
+  ticket?: { ref?: string; kind?: string };
+  pullRequest?: { repo: string; number: number };
+  prBranch?: string;
+  taskCwds?: string[];
+  manual: ManualWorktreeChoice | null;
+}
+
+export interface ResolvedWorktreeSelection {
+  target: string;
+  createNew: boolean;
+  autoMode: WorktreeAutoMode;
+  matchedWorktree?: WorktreeEntry;
+  scopeKey: string;
+}
+
+/**
+ * Pure render-time derivation of which checkout (or "New worktree") should be
+ * active for a composer/move picker.
+ */
+export function resolveWorktreeSelection(input: ResolveWorktreeSelectionInput): ResolvedWorktreeSelection {
+  const scopeKey = worktreeScopeKey(input.projectPath, input.ticket, input.pullRequest);
+  const usable = input.checkouts.filter((w) => !w.bare && !w.prunable);
+  const defaultTarget =
+    usable.find((w) => w.path === input.preferredPath)?.path
+    || usable.find((w) => w.path === input.mainPath)?.path
+    || input.projectPath
+    || '';
+
+  if (input.manual && input.manual.scopeKey === scopeKey) {
+    if (input.manual.createNew && input.isRepo) {
+      return { target: input.manual.target || defaultTarget, createNew: true, autoMode: 'none', scopeKey };
+    }
+    return { target: input.manual.target || defaultTarget, createNew: false, autoMode: 'none', scopeKey };
+  }
+
+  const hasTrackedWork = Boolean(input.ticket?.ref || input.pullRequest);
+  if (input.isRepo && hasTrackedWork) {
+    const matched = findMatchingWorktree(usable, {
+      ticket: input.ticket,
+      prBranch: input.prBranch,
+      mainPath: input.mainPath,
+      taskCwds: input.taskCwds
+    });
+    if (matched) {
+      return {
+        target: matched.path,
+        createNew: false,
+        autoMode: 'existing',
+        matchedWorktree: matched,
+        scopeKey
+      };
+    }
+    return { target: defaultTarget, createNew: true, autoMode: 'new', scopeKey };
+  }
+
+  return { target: defaultTarget, createNew: false, autoMode: 'none', scopeKey };
 }

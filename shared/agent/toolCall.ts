@@ -58,6 +58,7 @@ export function normalizeToolStatus(status: unknown): ToolCallStatus | undefined
     case 'completed':
       return status;
     case 'running':
+    case 'streaming':
       return 'in_progress';
     case 'failed':
     case 'error':

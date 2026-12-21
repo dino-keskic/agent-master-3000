@@ -5,6 +5,7 @@ import {
   Bell,
   Bot,
   Columns3,
+  GitBranch,
   History,
   MessageSquare,
   MoreHorizontal,
@@ -35,6 +36,7 @@ interface BoardMenuProps {
   onOpenSkills: () => void;
   onOpenColumnEditor: () => void;
   onOpenArchive: () => void;
+  onOpenWorktrees: () => void;
   onOpenSessionImport: () => void;
   onOpenSettings: () => void;
 }
@@ -53,6 +55,7 @@ export const BoardMenu: React.FC<BoardMenuProps> = ({
   onOpenSkills,
   onOpenColumnEditor,
   onOpenArchive,
+  onOpenWorktrees,
   onOpenSessionImport,
   onOpenSettings
 }) => {
@@ -102,6 +105,9 @@ export const BoardMenu: React.FC<BoardMenuProps> = ({
         </Menu.Item>
         <Menu.Item leftSection={<Archive className="w-3.5 h-3.5" />} onClick={onOpenArchive}>
           Archive
+        </Menu.Item>
+        <Menu.Item leftSection={<GitBranch className="w-3.5 h-3.5" />} onClick={onOpenWorktrees}>
+          Worktrees
         </Menu.Item>
         <Menu.Item leftSection={<History className="w-3.5 h-3.5" />} onClick={onOpenSessionImport}>
           Import sessions

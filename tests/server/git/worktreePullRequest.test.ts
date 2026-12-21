@@ -48,16 +48,25 @@ test("a pull request's worktree is its branch, tracking the remote", async () =>
   const { dir, work, prTip } = setup();
   const pullRequest = { repo: 'acme/web-app', number: 9404, branch: 'fix/plan-editor-cap' };
 
-  const created = await createTaskWorktree(work, { name: 'review it', pullRequest });
+  const created = await createTaskWorktree(
+    work,
+    { name: 'review it', pullRequest },
+    { worktreesDir: path.join(dir, 'worktrees') }
+  );
   assert.strictEqual(created.branch, 'fix/plan-editor-cap');
   assert.strictEqual(created.name, 'fix-plan-editor-cap');
   assert.strictEqual(created.pullRequest, 9404);
   assert.strictEqual(created.existing, undefined);
+  assert.ok(!created.path.startsWith(work + path.sep), 'PR worktree lands outside the source repo');
   assert.strictEqual(run(created.path, ['rev-parse', 'HEAD']), prTip);
   assert.strictEqual(run(created.path, ['rev-parse', '--abbrev-ref', '@{upstream}']), 'origin/fix/plan-editor-cap');
 
   // Asked again, the branch already has a checkout — that one is the answer.
-  const again = await createTaskWorktree(work, { name: 'review it', pullRequest });
+  const again = await createTaskWorktree(
+    work,
+    { name: 'review it', pullRequest },
+    { worktreesDir: path.join(dir, 'worktrees') }
+  );
   assert.strictEqual(again.existing, true);
   assert.strictEqual(again.path, created.path);
 
@@ -68,15 +77,20 @@ test("a local branch is checked out as it is, and a fork's is kept under its own
   const { dir, work, prTip } = setup();
   run(work, ['branch', 'fix/plan-editor-cap', 'master']);
   const local = run(work, ['rev-parse', 'master']);
-  const mine = await createTaskWorktree(work, {
-    pullRequest: { repo: 'acme/web-app', number: 9404, branch: 'fix/plan-editor-cap' }
-  });
+  const wts = path.join(dir, 'worktrees');
+  const mine = await createTaskWorktree(
+    work,
+    { pullRequest: { repo: 'acme/web-app', number: 9404, branch: 'fix/plan-editor-cap' } },
+    { worktreesDir: wts }
+  );
   // Unpushed work may be on it, so it is not reset to the remote.
   assert.strictEqual(run(mine.path, ['rev-parse', 'HEAD']), local);
 
-  const fork = await createTaskWorktree(work, {
-    pullRequest: { repo: 'acme/web-app', number: 12, branch: 'master', forkOwner: 'ada-l' }
-  });
+  const fork = await createTaskWorktree(
+    work,
+    { pullRequest: { repo: 'acme/web-app', number: 12, branch: 'master', forkOwner: 'ada-l' } },
+    { worktreesDir: wts }
+  );
   assert.strictEqual(fork.branch, 'ada-l/master');
   assert.strictEqual(fork.name, 'ada-l-master');
   assert.strictEqual(run(fork.path, ['rev-parse', 'HEAD']), prTip);
@@ -86,17 +100,26 @@ test("a local branch is checked out as it is, and a fork's is kept under its own
 
 test('a pull request this checkout cannot reach gets a new branch named after it', async () => {
   const { dir, work } = setup();
-  const elsewhere = await createTaskWorktree(work, {
-    ticket: { ref: 'acme/other#7', kind: 'pr' },
-    pullRequest: { repo: 'acme/other', number: 7, branch: 'fix/plan-editor-cap' }
-  });
+  const wts = path.join(dir, 'worktrees');
+  const elsewhere = await createTaskWorktree(
+    work,
+    {
+      ticket: { ref: 'acme/other#7', kind: 'pr' },
+      pullRequest: { repo: 'acme/other', number: 7, branch: 'fix/plan-editor-cap' }
+    },
+    { worktreesDir: wts }
+  );
   assert.strictEqual(elsewhere.branch, 'acp/pr-7');
   assert.strictEqual(elsewhere.pullRequest, undefined);
 
-  const gone = await createTaskWorktree(work, {
-    ticket: { ref: 'acme/web-app#8', kind: 'pr' },
-    pullRequest: { repo: 'acme/web-app', number: 8, branch: 'deleted/after-merge' }
-  });
+  const gone = await createTaskWorktree(
+    work,
+    {
+      ticket: { ref: 'acme/web-app#8', kind: 'pr' },
+      pullRequest: { repo: 'acme/web-app', number: 8, branch: 'deleted/after-merge' }
+    },
+    { worktreesDir: wts }
+  );
   assert.strictEqual(gone.branch, 'acp/pr-8');
 
   fs.rmSync(dir, { recursive: true, force: true });

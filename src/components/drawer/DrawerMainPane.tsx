@@ -7,7 +7,6 @@ import { parseImageLimitError } from '../../../shared/sessions/imageLimit';
 import { settingsTargetFor } from '../../../shared/task/sessions';
 import { ViewedSession } from '../../../shared/task/viewedSession';
 import { ForkMode, buildForkAnchor } from '../../../shared/transcript/forkPoint';
-import { PendingRequestCard } from '../request/PendingRequestCard';
 import { Banner, Button } from '../ui';
 import { AgentPlanBanner } from './AgentPlanBanner';
 import { DrawerTabs } from './DrawerTabs';
@@ -40,6 +39,7 @@ interface DrawerMainPaneProps {
   awaitingTranscript: boolean;
   viewedCwd: string;
   folderGone: boolean;
+  onMoveFolder?: () => void;
   state: DrawerState;
   actions: DrawerActions;
   primaryEditor?: EditorOption;
@@ -65,6 +65,7 @@ export const DrawerMainPane: React.FC<DrawerMainPaneProps> = ({
   awaitingTranscript,
   viewedCwd,
   folderGone,
+  onMoveFolder,
   state,
   actions,
   primaryEditor,
@@ -84,6 +85,12 @@ export const DrawerMainPane: React.FC<DrawerMainPaneProps> = ({
     if (mode === 'before' && anchor.originalText) {
       state.setPromptText(anchor.originalText);
     }
+  };
+
+  const pendingRequest = view.pendingRequest;
+  const answerRequest = (answer: PermissionAnswer) => {
+    state.setIsResponding(true);
+    void Promise.resolve(onRespond(task.id, answer)).finally(() => state.setIsResponding(false));
   };
 
   return (
@@ -122,6 +129,9 @@ export const DrawerMainPane: React.FC<DrawerMainPaneProps> = ({
         changedFiles={changedFiles}
         models={models}
         forkAnchorLogId={state.forkAnchor?.logId}
+        pendingRequest={pendingRequest}
+        pendingRequestBusy={state.isResponding}
+        onAnswerRequest={answerRequest}
         onForkLog={handleForkLog}
         onUseAgent={(agentId) => {
           if (settingsTargetFor(task, sessionId) === 'task') void onUpdateTask(task.id, { agent: agentId });
@@ -136,23 +146,27 @@ export const DrawerMainPane: React.FC<DrawerMainPaneProps> = ({
         onApplyTask={onApplyTask}
       />
 
-      {task.pendingRequest && (
-        <div className="px-3 pb-2">
-          <PendingRequestCard
-            request={task.pendingRequest}
-            busy={state.isResponding}
-            onAnswer={(answer) => {
-              state.setIsResponding(true);
-              void Promise.resolve(onRespond(task.id, answer)).finally(() => state.setIsResponding(false));
-            }}
-          />
+      {pendingRequest && !conversationOnly && state.tab !== 'session' && (
+        <div className="shrink-0 border-t border-wait-bd bg-wait-bg px-3 py-1.5 flex items-center justify-between gap-2">
+          <span className="text-[12px] font-medium text-wait-fg truncate">
+            {pendingRequest.type === 'question'
+              ? 'Agent question waiting for your answer'
+              : `${pendingRequest.toolCall.name} wants permission`}
+          </span>
+          <Button
+            size="xs"
+            variant="wait"
+            onClick={() => state.setTab('session')}
+          >
+            View in session
+          </Button>
         </div>
       )}
 
       <AgentPlanBanner
-        task={task}
+        cost={view.subagent?.cost ?? view.viewed?.cost ?? task.cost}
         logs={logs}
-        running={view.busy || task.runState === 'running'}
+        running={view.runState === 'running'}
       />
 
       {(conversationOnly || state.tab === 'session' || state.tab === 'changes') && (
@@ -167,6 +181,7 @@ export const DrawerMainPane: React.FC<DrawerMainPaneProps> = ({
           models={models}
           agents={agents}
           folderGone={folderGone}
+          onMoveFolder={onMoveFolder}
           isCompacting={state.isCompacting}
           promptText={state.promptText}
           onPromptChange={state.setPromptText}

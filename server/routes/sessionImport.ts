@@ -1,6 +1,7 @@
 import { Express, Request, Response } from 'express';
 import { pickLiveSessions } from '../../shared/sessions/list.js';
 import { AcpSessionSummary } from '../../shared/sessions/types.js';
+import { isVoiceIgnoreReply } from '../../shared/voice/voicePrompt.js';
 import { acpManager } from '../acp/client.js';
 import { claimedSessions } from '../board/queries.js';
 import { route } from '../http/app.js';
@@ -100,7 +101,9 @@ export function registerSessionImportRoutes(app: Express, { publisher }: RouteCo
     const history = loadSessionHistory(sessionId);
     const firstUser = history.logs.find((l) => l.type === 'user_say')?.text.trim();
     const lastUser = [...history.logs].reverse().find((l) => l.type === 'user_say')?.text;
-    const lastAgent = [...history.logs].reverse().find((l) => l.type === 'agent_say')?.text;
+    const lastAgent = [...history.logs]
+      .reverse()
+      .find((l) => l.type === 'agent_say' && !isVoiceIgnoreReply(l.text || ''))?.text;
 
     const task = taskStore.createTask({
       title: resolvedTitle,

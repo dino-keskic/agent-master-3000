@@ -8,6 +8,7 @@ import {
   commentsInWorkspace,
   commentsOnLine,
   countOpenAndResolved,
+  imagePinNumbers,
   openChangelogComments,
   orphanedComments
 } from '../../../shared/review/changelogComments.js';
@@ -90,9 +91,61 @@ test('a note names the folder it was written on, and an old one names none', () 
     comment({ id: 'app', path: 'src/index.ts', body: 'there', cwd: '/code/app' }),
     comment({ id: 'old', path: 'src/index.ts', body: 'before folders' })
   ];
-  // Each folder sees its own notes, and the folderless one everywhere: it was
+  // One folder sees its own notes, and the folderless one everywhere: it was
   // written when a task meant one folder, so it belongs to whichever shows it.
   assert.deepStrictEqual(commentsInWorkspace(notes, '/code/api').map((c) => c.id), ['api', 'old']);
   assert.deepStrictEqual(commentsInWorkspace(notes, '/code/app').map((c) => c.id), ['app', 'old']);
   assert.deepStrictEqual(commentsInWorkspace(undefined, '/code/api'), []);
+});
+
+test('imagePin comments format pin location, sanitize invalid pins, and number pins sequentially', () => {
+  const built = buildChangelogComment(
+    {
+      path: 'assets/banner.png',
+      side: 'add',
+      imagePin: { x: 0.254, y: 0.5, version: 'after' },
+      body: 'contrast is too low here'
+    },
+    'pin-1',
+    10
+  );
+  assert.ok(built);
+  assert.strictEqual(built.side, 'file');
+  assert.deepStrictEqual(built.imagePin, { x: 0.254, y: 0.5, version: 'after' });
+  assert.strictEqual(commentLocation(built), 'assets/banner.png (after, 25%, 50%)');
+
+  const invalid = buildChangelogComment(
+    {
+      path: 'assets/banner.png',
+      side: 'file',
+      imagePin: { x: 2, y: 0.5, version: 'after' },
+      body: 'whole file fallback'
+    },
+    'pin-invalid',
+    11
+  );
+  assert.ok(invalid);
+  assert.strictEqual(invalid.imagePin, undefined);
+
+  const wholeFile = buildChangelogComment(
+    { path: 'assets/banner.png', side: 'file', body: 'looks crisp overall' },
+    'whole-1',
+    12
+  )!;
+  const secondPin = buildChangelogComment(
+    {
+      path: 'assets/banner.png',
+      side: 'file',
+      imagePin: { x: 0.8, y: 0.2, version: 'before' },
+      body: 'keep the old icon'
+    },
+    'pin-2',
+    13
+  )!;
+
+  const numbers = imagePinNumbers([built, wholeFile, secondPin], 'assets/banner.png');
+  assert.deepStrictEqual([...numbers.entries()], [
+    ['pin-1', 1],
+    ['pin-2', 2]
+  ]);
 });

@@ -12,11 +12,12 @@
 
 import type { ConfigLayer } from './configLayers.js';
 
-export type LocationKey = 'dataDir' | 'opencodeBin' | 'opencodeConfigDir' | 'opencodeDb' | 'opencodeModels';
+export type LocationKey = 'dataDir' | 'worktreesDir' | 'opencodeBin' | 'opencodeConfigDir' | 'opencodeDb' | 'opencodeModels';
 
 /** In the order the setup screens list them. */
 export const LOCATION_KEYS: readonly LocationKey[] = [
   'dataDir',
+  'worktreesDir',
   'opencodeBin',
   'opencodeConfigDir',
   'opencodeDb',
@@ -35,7 +36,7 @@ export interface LocationInfo {
   hint: string;
   kind: 'file' | 'dir';
   /** What has to restart before a change is felt. */
-  restart: 'board' | 'agent';
+  restart: 'board' | 'agent' | 'none';
   /** Nothing is there unless someone sets it; clearing it is not "back to a default". */
   optional?: true;
 }
@@ -46,6 +47,12 @@ export const LOCATION_INFO: Record<LocationKey, LocationInfo> = {
     hint: 'Where this board keeps its tasks, transcripts and pasted images.',
     kind: 'dir',
     restart: 'board'
+  },
+  worktreesDir: {
+    title: 'Worktrees',
+    hint: 'Where new git worktrees are created — one consistent folder outside every project.',
+    kind: 'dir',
+    restart: 'none'
   },
   opencodeBin: {
     title: 'OpenCode program',
@@ -120,6 +127,15 @@ export function assessLocation(key: LocationKey, facts: PathFacts): Assessment {
       return facts.hasBoard
         ? { severity: 'ok', note: 'A board is here.' }
         : { severity: 'ok', note: 'No board here yet — it starts empty.' };
+
+    case 'worktreesDir':
+      if (!facts.exists) {
+        return facts.creatable === false
+          ? { severity: 'error', note: 'Cannot be created — the folder above it is missing or read-only.' }
+          : { severity: 'ok', note: 'Will be created when the first worktree is cut.' };
+      }
+      if (facts.writable === false) return { severity: 'error', note: 'The board cannot write here.' };
+      return { severity: 'ok', note: 'Ready.' };
 
     case 'opencodeBin':
       if (!facts.exists) {
@@ -239,7 +255,8 @@ export const LOCATION_ENV_VARS: Record<string, LocationKey> = {
   OPENCODE_DB: 'opencodeDb',
   OPENCODE_MODELS_PATH: 'opencodeModels',
   OPENCODE_MODELS: 'opencodeModels',
-  AGENT_MASTER_DATA_DIR: 'dataDir'
+  AGENT_MASTER_DATA_DIR: 'dataDir',
+  AGENT_MASTER_WORKTREES_DIR: 'worktreesDir'
 };
 
 /** Never handed to OpenCode: the board's own secret, and the one the board builds itself. */

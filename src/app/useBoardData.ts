@@ -1,7 +1,7 @@
 import { Dispatch, SetStateAction, useCallback, useEffect, useRef, useState } from 'react';
 import { OpenCodeAgent, OpenCodeModel } from '../../shared/sessions/types';
 import { SpendSummary } from '../../shared/spend/types';
-import { BoardTask, GlobalSettings, ProjectFolder, TaskLogItem } from '../../shared/types';
+import { BoardTask, GlobalSettings, ProjectFolder, TaskLogItem, WebSocketMessage } from '../../shared/types';
 import { cloneDefaultColumns } from '../../shared/board/columns';
 import { DEFAULT_PERMISSION_MODE } from '../../shared/agent/permissions';
 import { api } from '../api';
@@ -44,6 +44,8 @@ export interface BoardData {
   removeTasks: (taskIds: string[]) => void;
   refresh: () => Promise<void>;
   refreshSpend: (announce?: boolean) => Promise<void>;
+  /** Subscribe to raw live WebSocket events without adding another connection. */
+  subscribeSocket: (listener: (msg: WebSocketMessage) => void) => () => void;
 }
 
 const INITIAL_SETTINGS: GlobalSettings = {
@@ -118,6 +120,14 @@ export function useBoardData(): BoardData {
     return () => document.removeEventListener('visibilitychange', onVisible);
   }, [refresh, refreshSpend]);
 
+  const socketListeners = useRef(new Set<(msg: WebSocketMessage) => void>());
+  const subscribeSocket = useCallback((listener: (msg: WebSocketMessage) => void) => {
+    socketListeners.current.add(listener);
+    return () => {
+      socketListeners.current.delete(listener);
+    };
+  }, []);
+
   const isConnected = useBoardSocket({
     onSnapshot: applySnapshot,
     onProjects: setProjects,
@@ -125,6 +135,11 @@ export function useBoardData(): BoardData {
     onConfigUpdated: () => {
       reloadModelOptions();
       void refresh();
+    },
+    onMessage: (msg) => {
+      for (const listener of socketListeners.current) {
+        listener(msg);
+      }
     }
   });
 
@@ -161,6 +176,7 @@ export function useBoardData(): BoardData {
     applySnapshot,
     removeTasks,
     refresh,
-    refreshSpend
+    refreshSpend,
+    subscribeSocket
   };
 }

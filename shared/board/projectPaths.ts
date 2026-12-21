@@ -1,3 +1,5 @@
+import { isWorktreeOfRepo } from '../git/worktree.js';
+
 /**
  * Which project a folder belongs to.
  *
@@ -16,16 +18,19 @@ export function normalizeFolder(path: string | undefined): string {
 
 /**
  * True when the folder is the project's root, sits inside it, or is one of its
- * sibling worktrees — `<root>.worktrees/feature-x`, which is where a checkout
- * made for the project lands.
+ * worktrees — in the central worktrees directory or legacy `.worktrees/` paths.
  */
-export function folderInProject(cwd: string | undefined, projectPath: string | undefined): boolean {
+export function folderInProject(
+  cwd: string | undefined,
+  projectPath: string | undefined,
+  worktreesRoot?: string
+): boolean {
   const folder = normalizeFolder(cwd);
   const root = normalizeFolder(projectPath);
   if (!folder || !root) return false;
   return folder === root
     || folder.startsWith(`${root}/`)
-    || folder.startsWith(`${root}.worktrees/`);
+    || isWorktreeOfRepo(folder, root, worktreesRoot);
 }
 
 /**
@@ -54,11 +59,12 @@ export function folderInCheckouts(cwd: string | undefined, checkouts: (string | 
  */
 export function projectForFolder<T extends { path: string }>(
   cwd: string | undefined,
-  projects: T[]
+  projects: T[],
+  worktreesRoot?: string
 ): T | undefined {
   let best: T | undefined;
   for (const project of projects) {
-    if (!folderInProject(cwd, project.path)) continue;
+    if (!folderInProject(cwd, project.path, worktreesRoot)) continue;
     if (!best || normalizeFolder(project.path).length > normalizeFolder(best.path).length) best = project;
   }
   return best;
@@ -72,8 +78,9 @@ export function projectForFolder<T extends { path: string }>(
 export function projectOwning<T extends { id?: string; path: string }>(
   projects: T[],
   projectId?: string,
-  cwd?: string
+  cwd?: string,
+  worktreesRoot?: string
 ): T | undefined {
-  return projectForFolder(cwd, projects)
+  return projectForFolder(cwd, projects, worktreesRoot)
     || (projectId ? projects.find((project) => project.id === projectId) : undefined);
 }

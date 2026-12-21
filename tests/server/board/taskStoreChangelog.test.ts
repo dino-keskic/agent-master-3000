@@ -35,6 +35,14 @@ test('TaskStore persists changelog comments locally', () => {
   const deleted = store.deleteChangelogComment(task.id, id);
   assert.strictEqual(deleted!.changelogComments!.length, 0);
 
+  const withPin = store.addChangelogComment(task.id, {
+    path: 'assets/screen.png',
+    side: 'file',
+    imagePin: { x: 0.3, y: 0.7, version: 'after' },
+    body: 'button is clipped'
+  });
+  assert.deepStrictEqual(withPin!.changelogComments![0]!.imagePin, { x: 0.3, y: 0.7, version: 'after' });
+
   store.flush();
   fs.rmSync(file, { force: true });
   fs.rmSync(`${file}.logs`, { recursive: true, force: true });

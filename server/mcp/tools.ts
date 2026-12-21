@@ -10,6 +10,18 @@ import { isManagerTask } from '../../shared/manager/identity.js';
 
 export const BOARD_MCP_NAME = 'agent-master-3000';
 
+/**
+ * Separate server name for the manager's board tools. OpenCode scopes dynamic
+ * ACP MCP servers per working directory keyed by name, so sharing one name
+ * between the manager and tasks in the same folder causes a task's session load
+ * to close the manager's live MCP pipe and overwrite its tool catalog.
+ */
+export const BOARD_MANAGER_MCP_NAME = 'agent-master-3000-manager';
+
+export function boardMcpName(taskId: string): string {
+  return isManagerTask(taskId) ? BOARD_MANAGER_MCP_NAME : BOARD_MCP_NAME;
+}
+
 const CHANGELOG_TOOLS = [
   {
     name: 'list_changelog_comments',
@@ -190,7 +202,7 @@ export const MANAGER_TOOLS = [
     description:
       "Send a message to a task's agent, as if the user typed it in that task: it continues the conversation, "
       + 'or is queued if a turn is running. Only after the user asked for it or agreed to your suggestion. '
-      + 'It does not answer a blocked permission or question — those still wait for the user.',
+      + 'Use `answer_question` (not `prompt_task`) for a task blocked on a question; permissions still wait for the user.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -198,6 +210,127 @@ export const MANAGER_TOOLS = [
         prompt: { type: 'string', description: 'The message, written to the agent doing the task.' }
       },
       required: ['taskId', 'prompt']
+    }
+  },
+  {
+    name: 'answer_question',
+    description:
+      "Submit the user's answer directly to a task that is blocked on a question (`elicitation`). "
+      + 'Check the question fields in `board_overview` or `task_detail`, confirm or collect the user\'s answer, '
+      + 'and call this tool to unblock and resume the task immediately.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        taskId: { type: 'string', description: 'The task id from board_overview.' },
+        action: {
+          type: 'string',
+          enum: ['accept', 'decline', 'cancel'],
+          description: 'How to respond to the question. Defaults to accept.'
+        },
+        answers: {
+          type: 'object',
+          description: 'Field name -> answer value(s) matching the question schema when action is accept.',
+          properties: {},
+          additionalProperties: true
+        }
+      },
+      required: ['taskId']
+    }
+  },
+  {
+    name: 'board_options',
+    description:
+      'List every configured project (with id, path, and git worktrees), every board column (with id, title, '
+      + 'and whether tasks auto-start there), and the board defaults. Call this before `create_task` or `move_task` '
+      + 'whenever you are unsure which project, worktree, or column name to pass.',
+    inputSchema: { type: 'object', properties: {} }
+  },
+  {
+    name: 'create_task',
+    description:
+      'Create a new task card on the board and optionally start its coding agent right away. '
+      + 'Use this whenever the user asks to create, spin up, queue, or kick off a new task. '
+      + 'Pass `project` (name, id, or path from `board_options`) when targeting a specific repo, '
+      + '`newWorktree` when the work needs an isolated git worktree/branch, and `start: true` to run it immediately.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        prompt: {
+          type: 'string',
+          description: 'Full task instructions for the coding agent.'
+        },
+        title: {
+          type: 'string',
+          description: 'Short display title for the card. Derived automatically from `prompt` if omitted.'
+        },
+        project: {
+          type: 'string',
+          description: 'Project name, id, or folder path from `board_options`. Defaults to the selected project.'
+        },
+        projectId: {
+          type: 'string',
+          description: 'Alias for `project`.'
+        },
+        column: {
+          type: 'string',
+          description: 'Target column title or id from `board_options`. Defaults to the first column.'
+        },
+        columnId: {
+          type: 'string',
+          description: 'Alias for `column`.'
+        },
+        cwd: {
+          type: 'string',
+          description: 'Explicit folder or existing git worktree path. Defaults to the chosen project folder.'
+        },
+        newWorktree: {
+          anyOf: [{ type: 'boolean' }, { type: 'string' }],
+          description:
+            'Pass `true` to cut a fresh git worktree named from the task title/prompt, or pass a worktree/branch name.'
+        },
+        start: {
+          type: 'boolean',
+          description:
+            'True to dispatch the coding agent immediately, false to leave the card idle. Omit to follow the column setting.'
+        },
+        model: { type: 'string', description: 'Optional model id override for this task.' },
+        agent: { type: 'string', description: 'Optional agent override for this task.' },
+        thinkingLevel: { type: 'string', description: 'Optional thinking effort level override.' },
+        permissionMode: {
+          type: 'string',
+          enum: ['auto', 'review-writes', 'manual'],
+          description: 'Optional permission mode override for this task.'
+        }
+      },
+      required: ['prompt']
+    }
+  },
+  {
+    name: 'start_task',
+    description:
+      'Start an idle task on the board right now (`POST /run`), optionally giving it an initial or overriding prompt.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        taskId: { type: 'string', description: 'The task id from board_overview or create_task.' },
+        prompt: { type: 'string', description: 'Optional prompt override when starting the task.' }
+      },
+      required: ['taskId']
+    }
+  },
+  {
+    name: 'move_task',
+    description:
+      'Move an existing task to another column on the board (for example Backlog -> In Progress), running any '
+      + 'column auto-run or compaction configured on arrival.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        taskId: { type: 'string', description: 'The task id from board_overview.' },
+        column: { type: 'string', description: 'Target column title or id from `board_options`.' },
+        columnId: { type: 'string', description: 'Alias for `column`.' }
+      },
+      required: ['taskId']
     }
   }
 ] as const;

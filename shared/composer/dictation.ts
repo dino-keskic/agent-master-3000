@@ -270,6 +270,22 @@ export function chooseSpeechEngine(
   return have.appleSilicon ? 'parakeet' : 'whisper';
 }
 
+/** True when a secondary speech engine can take over from a failed or unavailable primary engine. */
+export function shouldFallbackSpeech(primary: SpeechStatus, fallback: SpeechStatus | undefined): boolean {
+  if (!fallback || fallback.state === 'unavailable' || fallback.state === 'error') return false;
+  return primary.state === 'error' || primary.state === 'unavailable';
+}
+
+/** Effective status to report for a primary + fallback speech pair. */
+export function resolveSpeechStatus(
+  primary: SpeechStatus,
+  fallback: SpeechStatus | undefined,
+  usingFallback: boolean
+): SpeechStatus {
+  if (usingFallback && fallback) return fallback;
+  return shouldFallbackSpeech(primary, fallback) && fallback ? fallback : primary;
+}
+
 /**
  * How far the weights download is, from a chunk of the Parakeet server's
  * stderr — Hugging Face's progress bar, `model.safetensors:  42%|███▎  |`.

@@ -6,6 +6,7 @@ import {
   WORKTREE_DIR,
   WorktreeEntry,
   branchFolder,
+  findMatchingWorktree,
   parseRemotes,
   pullRequestBranchName,
   parseWorktreeList,
@@ -15,6 +16,7 @@ import {
   worktreePath
 } from '../../shared/git/worktree.js';
 import { TicketRef } from '../../shared/task/links.js';
+import { worktreesDir } from '../setup/locations.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -55,6 +57,18 @@ export async function listWorktrees(cwd: string): Promise<WorktreeEntry[]> {
   }
 }
 
+/**
+ * The main checkout root for whatever checkout `cwd` points at.
+ * `git worktree list --porcelain` always puts the main worktree first, so even
+ * when `cwd` is a linked worktree, all siblings hash under the same repo root.
+ */
+export async function mainWorktreeRoot(cwd: string): Promise<string | undefined> {
+  const entries = await listWorktrees(cwd);
+  if (entries[0]?.path) return entries[0].path;
+  const info = await gitInfo(cwd);
+  return info.root;
+}
+
 export interface CreatedWorktree {
   path: string;
   name: string;
@@ -81,6 +95,11 @@ export interface WorktreeRequest {
    * branch only when this repository cannot reach it.
    */
   pullRequest?: { repo: string; number: number; branch: string; forkOwner?: string };
+  /**
+   * When true and a ticket is present, check if a usable worktree for that
+   * ticket already exists and return it instead of cutting a duplicate.
+   */
+  reuseExisting?: boolean;
 }
 
 /** The remote to refresh from: `origin` when it exists, else whatever is configured. */
@@ -146,44 +165,87 @@ function excludeWorktreeDir(root: string): void {
   }
 }
 
+/** Resolve symlinks on an existing prefix of `target` (e.g. `/var` -> `/private/var` on macOS). */
+function canonicalPath(target: string): string {
+  const resolved = path.resolve(target);
+  const tail: string[] = [];
+  let current = resolved;
+  while (!fs.existsSync(current)) {
+    const parent = path.dirname(current);
+    if (parent === current) return resolved;
+    tail.unshift(path.basename(current));
+    current = parent;
+  }
+  try {
+    return path.join(fs.realpathSync(current), ...tail);
+  } catch {
+    return resolved;
+  }
+}
+
 /**
- * Cut a fresh checkout for a piece of work, inside the repository and off an
- * up-to-date base.
+ * Cut a fresh checkout for a piece of work, in the configured central worktrees
+ * folder outside the repository and off an up-to-date base.
  *
  * The name is the ticket's when the task has one — a branch called
  * `acp/web-1234` is the one everybody else can find — and only otherwise
  * derived from the text describing the work. Work on a pull request does not
  * get a branch at all: it gets the PR's.
  */
-export async function createTaskWorktree(cwd: string, request: WorktreeRequest = {}): Promise<CreatedWorktree> {
+export async function createTaskWorktree(
+  cwd: string,
+  request: WorktreeRequest = {},
+  options: { worktreesDir?: string } = {}
+): Promise<CreatedWorktree> {
   const info = await gitInfo(cwd);
   if (!info.isRepo || !info.root) {
     throw new Error('Not a git repository — cannot create a worktree');
   }
+  const repoRoot = (await mainWorktreeRoot(cwd)) || info.root;
+  const baseDir = canonicalPath(options.worktreesDir || worktreesDir());
 
   if (request.pullRequest) {
-    const checkout = await checkoutPullRequest(info.root, request.pullRequest);
+    const checkout = await checkoutPullRequest(repoRoot, request.pullRequest, baseDir);
     if (checkout) return checkout;
   }
 
+  if (request.reuseExisting && request.ticket?.ref) {
+    const existing = findMatchingWorktree(await listWorktrees(repoRoot), {
+      ticket: request.ticket,
+      mainPath: repoRoot
+    });
+    if (existing) {
+      return {
+        path: existing.path,
+        name: path.basename(existing.path),
+        branch: existing.branch || '',
+        root: repoRoot,
+        existing: true
+      };
+    }
+  }
+
   const slug = worktreeName(request.ticket, request.name || '', `task-${Date.now().toString(36)}`);
-  let dest = worktreePath(info.root, slug);
+  let dest = worktreePath(baseDir, repoRoot, slug);
   let branch = worktreeBranch(slug);
   let n = 2;
-  while (fs.existsSync(dest) || await refExists(info.root, `refs/heads/${branch}`)) {
+  while (fs.existsSync(dest) || await refExists(repoRoot, `refs/heads/${branch}`)) {
     const next = `${slug}-${n}`;
-    dest = worktreePath(info.root, next);
+    dest = worktreePath(baseDir, repoRoot, next);
     branch = worktreeBranch(next);
     n += 1;
     if (n > 20) throw new Error('Could not allocate a free worktree name');
   }
 
-  const { base, startPoint, updated } = await baseStartPoint(info.root, info.branch);
-  excludeWorktreeDir(info.root);
+  const { base, startPoint, updated } = await baseStartPoint(repoRoot, info.branch);
+  if (path.resolve(dest).startsWith(`${path.resolve(repoRoot)}${path.sep}`)) {
+    excludeWorktreeDir(repoRoot);
+  }
   fs.mkdirSync(path.dirname(dest), { recursive: true });
-  await git(info.root, ['worktree', 'add', '-b', branch, dest, startPoint], 60000);
+  await git(repoRoot, ['worktree', 'add', '-b', branch, dest, startPoint], 60000);
 
-  return { path: dest, name: path.basename(dest), branch, root: info.root, base, baseUpdated: updated };
+  const realDest = canonicalPath(dest);
+  return { path: realDest, name: path.basename(realDest), branch, root: repoRoot, base, baseUpdated: updated };
 }
 
 /**
@@ -199,7 +261,8 @@ export async function createTaskWorktree(cwd: string, request: WorktreeRequest =
  */
 async function checkoutPullRequest(
   root: string,
-  pr: NonNullable<WorktreeRequest['pullRequest']>
+  pr: NonNullable<WorktreeRequest['pullRequest']>,
+  baseDir: string
 ): Promise<CreatedWorktree | undefined> {
   const config = await git(root, ['config', '--get-regexp', '^remote\\..*\\.url$']).catch(() => '');
   const remote = remoteForRepo(parseRemotes(config), pr.repo);
@@ -216,10 +279,10 @@ async function checkoutPullRequest(
   if (open) return { ...made, path: open.path, name: path.basename(open.path), existing: true };
 
   const folder = branchFolder(branch) || `pr-${pr.number}`;
-  let dest = worktreePath(root, folder);
+  let dest = worktreePath(baseDir, root, folder);
   for (let n = 2; fs.existsSync(dest); n += 1) {
     if (n > 20) throw new Error('Could not allocate a free worktree name');
-    dest = worktreePath(root, `${folder}-${n}`);
+    dest = worktreePath(baseDir, root, `${folder}-${n}`);
   }
 
   let args = ['worktree', 'add', dest, branch];
@@ -238,10 +301,13 @@ async function checkoutPullRequest(
     }
   }
 
-  excludeWorktreeDir(root);
+  if (path.resolve(dest).startsWith(`${path.resolve(root)}${path.sep}`)) {
+    excludeWorktreeDir(root);
+  }
   fs.mkdirSync(path.dirname(dest), { recursive: true });
   await git(root, args, 60000);
-  return { ...made, path: dest, name: path.basename(dest) };
+  const realDest = canonicalPath(dest);
+  return { ...made, path: realDest, name: path.basename(realDest) };
 }
 
 /** `ref` is a full ref name — `refs/heads/x`, `refs/remotes/origin/x`. */

@@ -4,6 +4,8 @@ import { AcpSessionListResponse, AcpSessionSummary } from '../../shared/sessions
 import { ChangeSummary } from '../../shared/types.js';
 import { modelInfoForSession, parseSessionModel } from './models.js';
 import { directoryExists, readDb, toIso } from './db.js';
+import { worktreeRepoDir } from '../../shared/git/worktree.js';
+import { worktreesDir } from '../setup/locations.js';
 import { CwdProbe, findProject, matchProjectName, probeDirectories, worktreeLabel } from './projects.js';
 import { inheritedSessionCosts, lastTurnSnapshot, sessionRunDurations, sessionTreeExtras } from './sessionMetrics.js';
 
@@ -127,9 +129,10 @@ function sessionQuery(
     scopeParts.push(`project_id IN (${[...worktreeByProjectId.keys()].map(() => '?').join(', ')})`);
     params.push(...worktreeByProjectId.keys());
   }
+  const wtRoot = worktreesDir();
   for (const folder of pathFallbacks) {
-    scopeParts.push('(directory = ? OR directory LIKE ? OR directory LIKE ?)');
-    params.push(folder, `${folder}.worktrees/%`, `${folder}/%`);
+    scopeParts.push('(directory = ? OR directory LIKE ? OR directory LIKE ? OR directory LIKE ?)');
+    params.push(folder, `${folder}.worktrees/%`, `${folder}/%`, `${worktreeRepoDir(wtRoot, folder)}/%`);
   }
   if (scopeParts.length > 0) clauses.push(`(${scopeParts.join(' OR ')})`);
 

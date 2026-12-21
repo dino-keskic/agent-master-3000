@@ -1,16 +1,22 @@
 import React from 'react';
 import { ChevronDown, ChevronRight, FileCode2, MessageSquarePlus } from 'lucide-react';
 import { DiffFile, FILE_STATUS_LABEL } from '../../../shared/git/diff';
+import { formatImagePin, isDiffImageFile } from '../../../shared/git/imageDiff';
 import { firstChangedLine } from '../../../shared/review/diffDrafts';
 import { ChangelogComment } from '../../../shared/types';
-import { commentsOnFile } from '../../../shared/review/changelogComments';
+import { commentsOnFile, imagePinNumbers } from '../../../shared/review/changelogComments';
+import { DiffScope } from '../../api';
 import { ChangelogCommentThread } from '../notes/ChangelogCommentThread';
 import { CommentDraft } from '../notes/CommentDraft';
 import { HunkTable } from './HunkTable';
+import { ImageDiffView } from './ImageDiffView';
 import { DraftControls, ThreadControls } from './controls';
 import { Surface } from '../ui/Surface';
 
 export interface FileBlockProps {
+  taskId?: string;
+  scope?: DiffScope;
+  revision?: number;
   file: DiffFile;
   /** The folder this file is in, when the task works in more than one. */
   cwd?: string;
@@ -20,6 +26,7 @@ export interface FileBlockProps {
   onOpenFile?: (path: string, line?: number) => void;
   drafts: DraftControls;
   threads: ThreadControls;
+  onJumpToComment?: (commentId: string) => void;
 }
 
 const FileHeader: React.FC<FileBlockProps> = ({
@@ -69,6 +76,15 @@ const FileHeader: React.FC<FileBlockProps> = ({
         {comments.length} {comments.length === 1 ? 'note' : 'notes'}
       </span>
     )}
+    {isDiffImageFile(file) ? (
+      <span className="font-mono text-[11px] uppercase tracking-wide px-1.5 py-0.5 rounded bg-surface-3 text-ink-3 shrink-0">
+        image
+      </span>
+    ) : file.binary ? (
+      <span className="font-mono text-[11px] uppercase tracking-wide px-1.5 py-0.5 rounded bg-surface-3 text-ink-3 shrink-0">
+        binary
+      </span>
+    ) : null}
     {file.status !== 'modified' && (
       <span className="font-mono text-[11px] uppercase tracking-wide px-1.5 py-0.5 rounded bg-surface-3 text-ink-3 shrink-0">
         {FILE_STATUS_LABEL[file.status]}
@@ -104,10 +120,43 @@ const FileHeader: React.FC<FileBlockProps> = ({
 );
 
 export const FileBlock: React.FC<FileBlockProps> = (props) => {
-  const { file, cwd, comments, collapsed, drafts, threads } = props;
+  const { taskId, scope, revision = 0, file, cwd, comments, collapsed, drafts, threads, onJumpToComment } = props;
   const onThisFile = commentsOnFile(comments, file.path);
-  const fileDraft = drafts.target?.path === file.path && drafts.target.side === 'file';
+  const pinNumbers = imagePinNumbers(comments, file.path);
+  const fileDraft =
+    drafts.target?.path === file.path &&
+    (drafts.target.cwd || '') === (cwd || '') &&
+    drafts.target.side === 'file';
+  const draftAnchor = drafts.target?.imagePin
+    ? `${file.path} (${formatImagePin(drafts.target.imagePin)})`
+    : `${file.path} — whole file`;
   const ownComments = comments.filter((comment) => comment.path === file.path);
+  const isImage = isDiffImageFile(file);
+  const showImageDiff = isImage && !!taskId && !!cwd && !!scope;
+
+  const fileNotesBlock = (onThisFile.length > 0 || fileDraft) && (
+    <div className="px-3 py-2 bg-surface-2 border-b border-hairline flex flex-col gap-2">
+      {onThisFile.map((comment) => (
+        <ChangelogCommentThread
+          key={comment.id}
+          comment={comment}
+          showAnchor
+          pinNumber={pinNumbers.get(comment.id)}
+          {...threads}
+        />
+      ))}
+      {fileDraft && (
+        <CommentDraft
+          value={drafts.body}
+          onChange={drafts.setBody}
+          onSubmit={drafts.submit}
+          onCancel={drafts.cancel}
+          submitting={drafts.saving}
+          anchor={draftAnchor}
+        />
+      )}
+    </div>
+  );
 
   return (
     <Surface level="s2" border="default" radius="lg" className="mb-3 overflow-hidden shrink-0 shadow-panel">
@@ -115,35 +164,46 @@ export const FileBlock: React.FC<FileBlockProps> = (props) => {
 
       {!collapsed && (
         <div>
-          {(onThisFile.length > 0 || fileDraft) && (
-            <div className="px-3 py-2 bg-surface-2 border-b border-hairline flex flex-col gap-2">
-              {onThisFile.map((comment) => (
-                <ChangelogCommentThread key={comment.id} comment={comment} showAnchor {...threads} />
-              ))}
-              {fileDraft && (
-                <CommentDraft
-                  value={drafts.body}
-                  onChange={drafts.setBody}
-                  onSubmit={drafts.submit}
-                  onCancel={drafts.cancel}
-                  submitting={drafts.saving}
-                  anchor={`${file.path} — whole file`}
-                />
-              )}
-            </div>
+          {showImageDiff ? (
+            <>
+              <ImageDiffView
+                taskId={taskId}
+                file={file}
+                cwd={cwd}
+                scope={scope}
+                revision={revision}
+                comments={onThisFile}
+                pinNumbers={pinNumbers}
+                drafts={drafts}
+                focusedId={threads.focusedId}
+                onJumpToComment={onJumpToComment}
+              />
+              {fileNotesBlock}
+            </>
+          ) : (
+            fileNotesBlock
           )}
 
-          {file.hunks.map((hunk, i) => (
-            <HunkTable
-              key={i}
-              path={file.path}
-              cwd={cwd}
-              hunk={hunk}
-              comments={comments}
-              drafts={drafts}
-              threads={threads}
-            />
-          ))}
+          {file.hunks.length > 0 ? (
+            file.hunks.map((hunk, i) => (
+              <HunkTable
+                key={i}
+                path={file.path}
+                cwd={cwd}
+                hunk={hunk}
+                comments={comments}
+                drafts={drafts}
+                threads={threads}
+              />
+            ))
+          ) : (
+            !showImageDiff &&
+            file.binary && (
+              <div className="px-3 py-3 text-xs font-mono text-ink-3 bg-code">
+                Binary file — no text diff to display.
+              </div>
+            )
+          )}
         </div>
       )}
     </Surface>

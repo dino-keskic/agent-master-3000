@@ -21,6 +21,7 @@ import { ReasoningBlock } from './ReasoningBlock';
 import { LogImages } from './LogImages';
 import { Markdown } from './Markdown';
 import { SkillChip } from './SkillChip';
+import { copyText } from '../../app/clipboard';
 import { Surface } from '../ui';
 
 /** One line of a transcript, whatever kind of thing it turned out to be. */
@@ -90,7 +91,8 @@ function MessageActions({
   const [copied, setCopied] = useState(false);
   const handleCopy = () => {
     if (!text) return;
-    void navigator.clipboard?.writeText(text).then(() => {
+    void copyText(text).then((ok) => {
+      if (!ok) return;
       setCopied(true);
       setTimeout(() => setCopied(false), 1400);
     });
@@ -150,6 +152,7 @@ function BranchMarker() {
 export const LogEntry = memo(function LogEntry({
   log,
   isStreaming,
+  isActiveThought = false,
   isLatestAgent = false,
   isForkAnchor = false,
   fallback,
@@ -159,6 +162,8 @@ export const LogEntry = memo(function LogEntry({
 }: {
   log: TaskLogItem;
   isStreaming: boolean;
+  /** True for the latest thought in an active turn so it stays expanded until answered. */
+  isActiveThought?: boolean;
   /** True on the newest completed assistant turn so its action bar stays easy to spot. */
   isLatestAgent?: boolean;
   /** True while the composer is anchored to fork from this entry. */
@@ -175,6 +180,7 @@ export const LogEntry = memo(function LogEntry({
       <ReasoningBlock
         text={log.text}
         isStreaming={isStreaming}
+        active={isActiveThought}
         durationMs={typeof log.metadata?.durationMs === 'number' ? log.metadata.durationMs : undefined}
       />
     );

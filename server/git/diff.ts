@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { promisify } from 'util';
 import { DiffFile, DiffStat, addedFileDiff, diffStat, parseUnifiedDiff } from '../../shared/git/diff.js';
+import { isRasterDiffImage } from '../../shared/git/imageDiff.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -166,6 +167,7 @@ async function readUntracked(cwd: string, relative: string): Promise<UntrackedRe
       return { relative, content: target, size: target.length };
     }
     if (!stat.isFile()) return { relative, content: '', size: 0 };
+    if (isRasterDiffImage(relative)) return { relative, content: null, size: 0 };
     if (stat.size > MAX_DIFF_BYTES) return { relative, content: undefined, size: stat.size };
     const bytes = await fs.promises.readFile(full);
     const binary = bytes.subarray(0, BINARY_SNIFF_BYTES).includes(0);

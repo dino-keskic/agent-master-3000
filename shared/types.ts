@@ -17,6 +17,9 @@ export type { PromptImage };
 /** Runtime overlay — independent of which column the card sits in. */
 export type TaskRunState = 'idle' | 'running' | 'error' | 'awaiting_input';
 
+/** Why a session/task most recently left `running` for `idle`. */
+export type TurnOutcome = 'completed' | 'stopped' | 'opened' | 'no_update';
+
 /** How the board answers the agent's permission requests. */
 export type PermissionMode = 'auto' | 'review-writes' | 'manual';
 
@@ -216,9 +219,19 @@ export interface ChangelogReply {
   createdAt: number;
 }
 
+/** A spot pinned on a changed image in the Changes tab (coordinates in 0..1). */
+export interface ImageCommentPin {
+  /** Horizontal position as a fraction of the image width (0 = left, 1 = right). */
+  x: number;
+  /** Vertical position as a fraction of the image height (0 = top, 1 = bottom). */
+  y: number;
+  /** Which side of the image diff was pinned. */
+  version: 'before' | 'after';
+}
+
 /**
  * A review note on a task's changelog (the Changes tab). Anchored to a file
- * and, when possible, a specific diff line. Local to the board.
+ * and, when possible, a specific diff line or pinned image coordinates. Local to the board.
  */
 export interface ChangelogComment {
   id: string;
@@ -234,6 +247,8 @@ export interface ChangelogComment {
   /** Pre-image line, when the note is on a deleted line. */
   oldLine?: number;
   side: 'add' | 'del' | 'ctx' | 'file';
+  /** Coordinates on the image, when pinned directly onto an image diff. */
+  imagePin?: ImageCommentPin;
   /** The diff line text as it was when the comment was left. */
   snippet: string;
   body: string;
@@ -371,6 +386,10 @@ export interface TaskSessionLink {
   costAtFork?: number;
   lastUserMessage?: string;
   lastMessage?: string;
+  /** Latest non-empty agent reply written during the active or just-finished turn. */
+  turnLastMessage?: string;
+  /** Why this session most recently left `running` (used to skip stopped/no-update alerts). */
+  lastTurnOutcome?: TurnOutcome;
   logs?: TaskLogItem[];
   /**
    * Per-session run state. Sessions of one task run concurrently, so the task's
@@ -394,6 +413,8 @@ export interface TaskSessionLink {
   origin?: SessionOrigin;
   /** Working folder for this session when it is not the task's cwd. */
   cwd?: string;
+  /** Whether the session's own working folder currently exists on disk. */
+  cwdExists?: boolean;
   projectId?: string;
   projectName?: string;
   /** Last assistant turn occupancy for this session, not the task's primary. */
@@ -479,6 +500,10 @@ export interface BoardTask {
   pendingQuestion?: string;
   error?: string;
   lastMessage?: string;
+  /** Latest non-empty agent reply written during the active or just-finished turn. */
+  turnLastMessage?: string;
+  /** Why the primary turn most recently left `running` (used to skip stopped/no-update alerts). */
+  lastTurnOutcome?: TurnOutcome;
   /** Most recent user_say, used on the card without opening the drawer. */
   lastUserMessage?: string;
   changeSummary?: ChangeSummary;

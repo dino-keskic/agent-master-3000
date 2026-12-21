@@ -81,7 +81,7 @@ export const TaskSidebar: React.FC<TaskSidebarProps> = ({
 
   const viewedSource = viewed ?? task;
   const anyRunning = sessions.some((s) => s.runState === 'running') || task.runState === 'running';
-  const viewedRunning = (viewed?.runState ?? task.runState) === 'running';
+  const viewedRunning = viewed ? viewed.runState === 'running' : !viewedSessionId && task.runState === 'running';
   const now = useNow(anyRunning);
   const lastTurnDurationMs = liveLastTurnDurationMs(viewedSource, now);
   const sessionDurationMs = liveSessionDurationMs(viewedSource, now);

@@ -1,4 +1,4 @@
-import { BoardTask } from '../../shared/types.js';
+import { BoardTask, TurnOutcome } from '../../shared/types.js';
 import { processKillSpec } from '../../shared/agent/backgroundTasks.js';
 import { deriveTaskTitle } from '../../shared/format.js';
 import { isSessionBusy, listTaskSessions, liveTaskSessions, sessionRunState } from '../../shared/task/sessions.js';
@@ -61,7 +61,7 @@ export class TurnOrchestrator {
     if (error) this.failTurn(taskId, error, startedSessionId || targetSessionId, targetSessionId);
     // Nothing ran, so no turn end will come to settle it: a prompt typed while
     // the session was opening starts now, and otherwise it sits idle.
-    else if (options?.openOnly && startedSessionId) this.drainOrIdle(taskId, startedSessionId);
+    else if (options?.openOnly && startedSessionId) this.drainOrIdle(taskId, startedSessionId, 'opened');
   }
 
   private isBusy(targetSessionId: string | undefined, key: string): boolean {
@@ -309,7 +309,7 @@ export class TurnOrchestrator {
     await acpManager.killBackgroundProcesses(processKillSpec(task, affected));
 
     const failed = taskStore.failLiveTools(taskId, affected);
-    const stopped = taskStore.setSessionRunState(taskId, sessionId, 'idle') || task;
+    const stopped = taskStore.setSessionRunState(taskId, sessionId, 'idle', 'stopped') || task;
     const live = this.publisher.status(stopped);
     if (failed && failed.changed.length > 0) this.publisher.logBatch(taskId, failed.changed, stopped);
     return live;
@@ -373,9 +373,9 @@ export class TurnOrchestrator {
     const failed = taskStore.failLiveTools(taskId, affected);
     let stopped = task;
     for (const sessionId of sessionIds) {
-      stopped = taskStore.setSessionRunState(taskId, sessionId, 'idle') || stopped;
+      stopped = taskStore.setSessionRunState(taskId, sessionId, 'idle', 'stopped') || stopped;
     }
-    stopped = taskStore.setRunState(taskId, 'idle') || stopped;
+    stopped = taskStore.setRunState(taskId, 'idle', 'stopped') || stopped;
     const live = this.publisher.status(stopped);
     if (failed && failed.changed.length > 0) this.publisher.logBatch(taskId, failed.changed, stopped);
     return live;
@@ -385,11 +385,11 @@ export class TurnOrchestrator {
 
   /**
    * A turn ended. Start the next prompt waiting on that session if there is
-   * one, otherwise put the session back to idle.
+   * one, otherwise put the session back to idle with why it stopped.
    *
    * @returns true when a queued turn took over, so the caller stops here.
    */
-  drainOrIdle(taskId: string, sessionId: string | undefined): boolean {
+  drainOrIdle(taskId: string, sessionId: string | undefined, explicitOutcome?: TurnOutcome): boolean {
     const key = turnKey(taskId, sessionId);
     this.turns.clearInFlight(key);
     // Only the front of the queue starts here; the rest stay waiting on it, and
@@ -400,9 +400,14 @@ export class TurnOrchestrator {
       return true;
     }
     taskStore.setSessionPendingRequest(taskId, sessionId, undefined);
+    const before = taskStore.getTask(taskId);
+    const link = sessionId ? before?.sessions?.find((s) => s.sessionId === sessionId) : undefined;
+    const isPrimary = !sessionId || sessionId === before?.sessionId;
+    const reply = link?.turnLastMessage || (isPrimary ? before?.turnLastMessage : undefined);
+    const outcome: TurnOutcome = explicitOutcome ?? (reply?.trim() ? 'completed' : 'no_update');
     const updated = sessionId
-      ? taskStore.setSessionRunState(taskId, sessionId, 'idle')
-      : taskStore.setRunState(taskId, 'idle');
+      ? taskStore.setSessionRunState(taskId, sessionId, 'idle', outcome)
+      : taskStore.setRunState(taskId, 'idle', outcome);
     if (sessionId) refreshCachedSessions([sessionId]);
     // A turn can end with a tool call that never reported — the agent died
     // mid-call, or the result was lost. Nothing will finish it now, and left

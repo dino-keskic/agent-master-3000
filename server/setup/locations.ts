@@ -59,6 +59,7 @@ const CACHE_MS = 5_000;
 const ENV_INPUTS = [
   'AGENT_MASTER_CONFIG',
   'AGENT_MASTER_DATA_DIR',
+  'AGENT_MASTER_WORKTREES_DIR',
   'OPENCODE_BIN',
   'OPENCODE_CONFIG_DIR',
   'OPENCODE_CONFIG',
@@ -177,6 +178,11 @@ export function opencodeModelsPath(): string {
   return locations().opencodeModels.value;
 }
 
+/** Consistent root folder outside repositories where new worktrees are created. */
+export function worktreesDir(): string {
+  return locations().worktreesDir.value;
+}
+
 /** The config files OpenCode merges, in order; the model catalog reads context limits out of them. */
 export function opencodeConfigFilePaths(): string[] {
   const { config, locations: locs } = current();
@@ -270,7 +276,7 @@ export function pathFacts(key: LocationKey, value: string): PathFacts {
   try {
     stat = fs.statSync(target);
   } catch {
-    if (key !== 'dataDir') return { exists: false };
+    if (key !== 'dataDir' && key !== 'worktreesDir') return { exists: false };
     const parent = nearestExisting(path.dirname(target));
     return { exists: false, creatable: !!parent && fs.statSync(parent).isDirectory() && canWrite(parent) };
   }
@@ -281,6 +287,9 @@ export function pathFacts(key: LocationKey, value: string): PathFacts {
   if (key === 'dataDir') {
     facts.writable = canWrite(target);
     facts.hasBoard = fs.existsSync(path.join(target, 'board_state.json'));
+  }
+  if (key === 'worktreesDir') {
+    facts.writable = canWrite(target);
   }
   if (key === 'opencodeDb') facts.looksLikeDb = looksLikeOpencodeDb(target);
   return facts;

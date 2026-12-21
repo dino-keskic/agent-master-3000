@@ -18,7 +18,7 @@
 import readline from 'readline';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { BOARD_MCP_NAME, toolsFor } from './tools.js';
+import { boardMcpName, toolsFor } from './tools.js';
 import { BoardMcpContext, handleBoardTool } from './handler.js';
 import { IS_BUNDLED, SERVER_BUNDLE_DIR, listenAddress } from '../app/appPaths.js';
 import { boardToken } from '../http/requestGuard.js';
@@ -46,7 +46,7 @@ export function boardMcpServer(taskId: string, bundled = IS_BUNDLED, electron = 
   const { port, host } = listenAddress();
   const token = boardToken();
   return {
-    name: BOARD_MCP_NAME,
+    name: boardMcpName(taskId),
     command: process.execPath,
     args,
     env: [
@@ -60,7 +60,12 @@ export function boardMcpServer(taskId: string, bundled = IS_BUNDLED, electron = 
 }
 
 function writeMessage(msg: unknown): void {
-  process.stdout.write(`${JSON.stringify(msg)}\n`);
+  if (process.stdout.writableEnded || process.stdout.destroyed) return;
+  try {
+    process.stdout.write(`${JSON.stringify(msg)}\n`);
+  } catch {
+    /* OpenCode closed stdio */
+  }
 }
 
 async function handleRpc(msg: {
@@ -84,7 +89,7 @@ async function handleRpc(msg: {
       result: {
         protocolVersion: '2024-11-05',
         capabilities: { tools: {} },
-        serverInfo: { name: BOARD_MCP_NAME, version: '1.0.0' }
+        serverInfo: { name: boardMcpName(ctx.taskId), version: '1.0.0' }
       }
     });
     return;
@@ -123,6 +128,12 @@ async function handleRpc(msg: {
 }
 
 function runStdio(): void {
+  process.stdout.on('error', () => {
+    /* ignore EPIPE when OpenCode closes the pipe */
+  });
+  process.stdin.on('error', () => {
+    /* ignore closed stdin */
+  });
   const rl = readline.createInterface({ input: process.stdin });
   rl.on('line', (line) => {
     const trimmed = line.trim();

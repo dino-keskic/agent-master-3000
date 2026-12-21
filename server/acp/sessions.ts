@@ -214,13 +214,15 @@ export class SessionLifecycle {
       // carry no session, so OpenCode routes them by the cwd given here. Load a
       // session anywhere else (a board move to a worktree) and every approval
       // lands in the wrong instance, is dropped, and the tool waits forever.
+      const effectiveCwd = openCodeDirectory(sessionId) || cwd;
       const res = await this.transport.request(
         'session/load',
-        { sessionId, cwd: openCodeDirectory(sessionId) || cwd, mcpServers: [boardMcpServer(taskId)] },
+        { sessionId, cwd: effectiveCwd, mcpServers: [boardMcpServer(taskId)] },
         IMPORT_TIMEOUT_MS
       );
       const configOptions = sessionResultSchema.parse(res).configOptions ?? [];
       this.registry.setConfigOptions(sessionId, configOptions);
+      this.registry.noteSessionMcp(sessionId, taskId, effectiveCwd);
       // Replayed history arrives as a burst of updates after the reply; give it
       // a moment to land so the caller sees a populated transcript.
       if (replayLogs) await delay(IMPORT_SETTLE_MS);
@@ -238,6 +240,48 @@ export class SessionLifecycle {
     } finally {
       this.registry.endImport(taskId, sessionId);
     }
+  }
+
+  /**
+   * Re-run `session/load` on an already-loaded non-manager session so OpenCode
+   * points `agent-master-3000` back to `taskId` in `cwd`. On failure, leaves
+   * the existing binding and config intact instead of unbinding the session.
+   */
+  async rebindMcp(taskId: string, sessionId: string, cwd: string, primary: boolean): Promise<boolean> {
+    if (primary) this.registry.setPrimary(taskId, sessionId);
+    this.registry.bind(sessionId, taskId);
+    this.registry.beginImport(taskId, sessionId, false);
+    try {
+      const effectiveCwd = openCodeDirectory(sessionId) || cwd;
+      const res = await this.transport.request(
+        'session/load',
+        { sessionId, cwd: effectiveCwd, mcpServers: [boardMcpServer(taskId)] },
+        IMPORT_TIMEOUT_MS
+      );
+      const configOptions = sessionResultSchema.parse(res).configOptions ?? [];
+      this.registry.setConfigOptions(sessionId, configOptions);
+      this.registry.noteSessionMcp(sessionId, taskId, effectiveCwd);
+      this.config.rememberAttribution(sessionId, configOptions);
+      return true;
+    } catch (e) {
+      console.warn(`[ACP] Failed to rebind board MCP for ${taskId} (${sessionId}):`, e instanceof Error ? e.message : e);
+      return false;
+    } finally {
+      this.registry.endImport(taskId, sessionId);
+    }
+  }
+
+  /**
+   * True when an already-loaded non-manager session must re-run `session/load`
+   * so OpenCode rebinds `agent-master-3000` back to this task in `cwd`.
+   */
+  needsMcpRebind(taskId: string, sessionId: string, cwd: string): boolean {
+    return this.registry.needsBoardMcpRebind(taskId, openCodeDirectory(sessionId) || cwd);
+  }
+
+  /** Record a newly created session's working folder for per-cwd task MCP ownership tracking. */
+  noteCreatedSession(sessionId: string, taskId: string, cwd: string): void {
+    this.registry.noteSessionMcp(sessionId, taskId, cwd);
   }
 
   // --- stopping ---
@@ -315,6 +359,7 @@ export class SessionLifecycle {
       this.registry.clearInFlight(sessionId);
       this.registry.markCancelled(sessionId);
       this.registry.nextGeneration(sessionId);
+      this.transcript.forgetSession(sessionId);
       this.transport.notify('session/cancel', { sessionId });
     }
 

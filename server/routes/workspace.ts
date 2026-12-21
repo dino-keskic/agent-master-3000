@@ -11,12 +11,17 @@ import { taskWorkspaces } from '../../shared/task/workspaces.js';
 import { boardRoots, transcriptsNamePath } from '../board/queries.js';
 import { summarizeTaskWorkspaces } from '../git/changeSummary.js';
 import { DiffScope, taskDiff } from '../git/diff.js';
+import { DiffImageError, readDiffImage } from '../git/diffImage.js';
 import { mapLimit } from '../../shared/mapLimit.js';
 import { WorktreeRequest, createTaskWorktree, gitInfo, listWorktrees } from '../git/worktree.js';
+import { inspectBoardWorktrees, removeBoardWorktrees } from '../git/worktreeCleanup.js';
 import { pullRequestHead } from '../trackers/github.js';
 import { IdParams, route } from '../http/app.js';
 import { EDITORS, EditorId, absoluteTarget, availableEditors, isEditorId, openInEditor, resolveWithinRoots } from '../app/openExternal.js';
 import { taskStore } from '../board/taskStore.js';
+import { noteDirectoryRemoved } from '../opencode/hydrate.js';
+import { tasksUsingWorktree } from '../../shared/git/worktreeCleanup.js';
+import { RouteContext } from './context.js';
 import { queryString } from './common.js';
 import { errorField, errorMessage } from '../../shared/errors.js';
 
@@ -65,8 +70,10 @@ async function pullRequestBranch(
   return head ? { ...pr, ...head } : undefined;
 }
 
+const MAX_WORKTREE_REMOVALS = 100;
+
 /** The filesystem and git side of the board: folders, worktrees, diffs, editors. */
-export function registerWorkspaceRoutes(app: Express): void {
+export function registerWorkspaceRoutes(app: Express, ctx?: RouteContext): void {
   app.post('/api/fs/pick-folder', route(async (req: Request, res: Response) => {
     if (process.platform !== 'darwin') {
       return res.status(501).json({ error: 'The native folder picker requires macOS' });
@@ -99,6 +106,41 @@ export function registerWorkspaceRoutes(app: Express): void {
     res.json(await listWorktrees(queryString(req, 'cwd')));
   }));
 
+  app.get('/api/worktrees/inventory', route(async (_req: Request, res: Response) => {
+    const settings = taskStore.getSettings();
+    res.json(await inspectBoardWorktrees(settings.projects, taskStore.getTasks(), settings.columns));
+  }));
+
+  app.post('/api/worktrees/remove', route(async (req: Request, res: Response) => {
+    const rawItems = Array.isArray(req.body?.items) ? req.body.items : null;
+    if (!rawItems) return res.status(400).json({ error: 'items array is required' });
+    const items = rawItems
+      .slice(0, MAX_WORKTREE_REMOVALS)
+      .filter(
+        (item: unknown): item is { repoRoot: string; path: string; branch?: string; prunable?: boolean; force?: boolean; deleteBranch?: boolean; forceBranch?: boolean } =>
+          Boolean(item) && typeof item === 'object'
+          && typeof (item as Record<string, unknown>).repoRoot === 'string'
+          && typeof (item as Record<string, unknown>).path === 'string'
+      );
+
+    const results = await removeBoardWorktrees(items, {
+      projects: taskStore.getSettings().projects,
+      tasks: taskStore.getTasks()
+    });
+
+    const removedPaths = results.filter((r) => r.ok).map((r) => r.path);
+    for (const removedPath of removedPaths) {
+      noteDirectoryRemoved(removedPath);
+      if (ctx) {
+        for (const task of tasksUsingWorktree(removedPath, taskStore.listLiveTasks())) {
+          ctx.publisher.updated(task);
+        }
+      }
+    }
+
+    res.json({ results });
+  }));
+
   /**
    * The branch a new worktree for a pull request would check out, so the
    * picker can say so before it is made. `ref` is `owner/repo#N`; an empty
@@ -128,11 +170,17 @@ export function registerWorkspaceRoutes(app: Express): void {
     const cwd = typeof req.body?.cwd === 'string' ? req.body.cwd : '';
     const name = typeof req.body?.name === 'string' ? req.body.name : '';
     const taskId = typeof req.body?.taskId === 'string' ? req.body.taskId : '';
+    const reuseExisting = req.body?.reuseExisting === true;
     if (!cwd) return res.status(400).json({ error: 'cwd is required' });
     const task = taskId ? taskStore.getTask(taskId) : undefined;
     const ticket = (task ? taskTicket(task.links) : undefined) || ticketInText(name);
     try {
-      const created = await createTaskWorktree(cwd, { name, ticket, pullRequest: await pullRequestBranch(task?.links, name) });
+      const created = await createTaskWorktree(cwd, {
+        name,
+        ticket,
+        pullRequest: await pullRequestBranch(task?.links, name),
+        reuseExisting
+      });
       res.status(created.existing ? 200 : 201).json(created);
     } catch (e) {
       res.status(400).json({ error: errorMessage(e) || 'Could not create worktree' });
@@ -172,6 +220,55 @@ export function registerWorkspaceRoutes(app: Express): void {
         workspaces.map(async (workspace) => ({ ...workspace, ...(await taskDiff(workspace.cwd, scope)) }))
       )
     });
+  }));
+
+  /** Before or after bytes of an image file in a task's diff. */
+  app.get('/api/tasks/:id/diff/image', route(async (req: Request<IdParams>, res: Response) => {
+    const task = taskStore.getTask(req.params.id);
+    if (!task) return res.status(404).json({ error: 'Task not found' });
+
+    const scope: DiffScope = req.query.scope === 'branch' ? 'branch' : 'uncommitted';
+    const rawSide = queryString(req, 'side');
+    const side = rawSide === 'before' ? 'before' : rawSide === 'after' ? 'after' : null;
+    const relativePath = queryString(req, 'path');
+    const requestedCwd = queryString(req, 'cwd');
+
+    if (!side || !relativePath) {
+      return res.status(400).json({ error: 'side and path are required' });
+    }
+
+    const workspaces = taskWorkspaces(task, taskStore.getSettings().projects).slice(0, MAX_DIFF_FOLDERS);
+    const matched = requestedCwd
+      ? workspaces.find((w) => path.resolve(w.cwd) === path.resolve(requestedCwd))
+      : workspaces.length === 1
+        ? workspaces[0]
+        : undefined;
+
+    if (!matched) {
+      return res.status(403).json({ error: 'Workspace is not associated with this task' });
+    }
+
+    try {
+      const result = await readDiffImage({ cwd: matched.cwd, scope, side, relativePath });
+      if (!result) return res.status(404).json({ error: 'Image not found in this diff' });
+
+      res.setHeader('Content-Type', result.mimeType);
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Disposition', 'inline');
+      if (result.mimeType === 'image/svg+xml') {
+        res.setHeader(
+          'Content-Security-Policy',
+          "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox"
+        );
+      }
+      res.send(result.bytes);
+    } catch (e) {
+      if (e instanceof DiffImageError) {
+        return res.status(e.status).json({ error: e.message });
+      }
+      throw e;
+    }
   }));
 
   /**

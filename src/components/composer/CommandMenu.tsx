@@ -1,17 +1,13 @@
 import React, { useEffect, useRef } from 'react';
 import { Loader } from '@mantine/core';
-import { FileCode, GitPullRequest, Sparkles, Terminal, Ticket } from 'lucide-react';
-import { ComposerMenuEntry } from '../../../shared/composer/menu';
+import { CornerDownLeft, FileCode, GitPullRequest, Sparkles, Terminal, Ticket } from 'lucide-react';
+import { ComposerMenuEntry, isMenuEntryDisabled } from '../../../shared/composer/menu';
 import { Chip, Surface } from '../ui';
 
 function sectionOf(entry: ComposerMenuEntry): string {
   if (entry.kind === 'command') return entry.command.kind === 'skill' ? 'Skills' : 'Commands';
   if (entry.kind === 'file') return 'Files';
   return entry.mention.kind === 'jira' ? 'Jira' : 'GitHub';
-}
-
-function isDisabled(entry: ComposerMenuEntry): boolean {
-  return entry.kind === 'command' && !!entry.command.disabled;
 }
 
 function iconFor(entry: ComposerMenuEntry): React.ReactNode {
@@ -52,6 +48,7 @@ function hintOf(entry: ComposerMenuEntry): string | undefined {
 interface CommandMenuProps {
   entries: ComposerMenuEntry[];
   active: number;
+  listboxId?: string;
   /** True while the search behind the current query is in flight. */
   loading?: boolean;
   error?: string;
@@ -70,6 +67,7 @@ interface CommandMenuProps {
 export const CommandMenu: React.FC<CommandMenuProps> = ({
   entries,
   active,
+  listboxId,
   loading,
   error,
   emptyHint,
@@ -78,10 +76,21 @@ export const CommandMenu: React.FC<CommandMenuProps> = ({
   placement = 'above'
 }) => {
   const activeRef = useRef<HTMLButtonElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
+  const suppressHoverRef = useRef(false);
 
   useEffect(() => {
-    activeRef.current?.scrollIntoView({ block: 'nearest' });
-  }, [active]);
+    if (active < 0 || !activeRef.current) return;
+    const list = listRef.current;
+    const before = list?.scrollTop;
+    activeRef.current.scrollIntoView({ block: 'nearest' });
+    // Suppress hover events fired by keyboard scrolling shifting rows under a
+    // stationary pointer until the user actually moves the mouse.
+    if (list && list.scrollTop !== before) {
+      suppressHoverRef.current = true;
+    }
+  }, [active, entries.length]);
 
   const headers = entries.map((entry, index) => {
     const section = sectionOf(entry);
@@ -98,7 +107,13 @@ export const CommandMenu: React.FC<CommandMenuProps> = ({
         placement === 'below' ? 'top-full mt-1.5' : 'bottom-full mb-1.5'
       }`}
     >
-      <div className="max-h-[min(18rem,45vh)] overflow-y-auto">
+      <div
+        ref={listRef}
+        id={listboxId}
+        role="listbox"
+        aria-label="Composer suggestions"
+        className="max-h-[min(18rem,45vh)] overflow-y-auto scroll-pt-8 scroll-pb-1"
+      >
         <div className="flex flex-col">
           {entries.length === 0 && !loading && !error && (
             <span className="font-mono text-[12px] text-ink-3 px-3 py-2.5">
@@ -107,7 +122,8 @@ export const CommandMenu: React.FC<CommandMenuProps> = ({
           )}
           {entries.map((entry, index) => {
             const header = headers[index];
-            const disabled = isDisabled(entry);
+            const disabled = isMenuEntryDisabled(entry);
+            const isActive = !disabled && index === active;
             const hint = hintOf(entry);
             return (
               <React.Fragment key={entry.id}>
@@ -117,17 +133,33 @@ export const CommandMenu: React.FC<CommandMenuProps> = ({
                   </span>
                 )}
                 <button
-                  ref={index === active ? activeRef : undefined}
+                  ref={isActive ? activeRef : undefined}
+                  id={listboxId ? `${listboxId}-option-${index}` : undefined}
                   type="button"
+                  role="option"
+                  aria-selected={isActive}
+                  aria-disabled={disabled || undefined}
+                  data-active={isActive ? 'true' : undefined}
                   disabled={disabled}
-                  className={`flex items-start gap-2.5 w-full text-left px-3 py-2 border-0 bg-transparent cursor-pointer transition-colors ${
+                  className={`flex items-start gap-2.5 w-full text-left px-3 py-2 border-0 transition-colors ${
                     disabled
-                      ? 'opacity-50 cursor-default'
-                      : index === active
-                        ? 'bg-acc-bg'
-                        : 'hover:bg-s3h'
+                      ? 'bg-transparent opacity-50 cursor-default'
+                      : isActive
+                        ? 'bg-acc-bg cursor-pointer shadow-[inset_2px_0_0_rgb(var(--c-accent)),inset_0_0_0_1px_var(--acc-bd)]'
+                        : 'bg-transparent cursor-pointer hover:bg-s3h'
                   }`}
-                  onMouseEnter={() => onHover(index)}
+                  onMouseMove={(e) => {
+                    if (disabled) return;
+                    const prev = lastPointerRef.current;
+                    if (prev && prev.x === e.clientX && prev.y === e.clientY) return;
+                    lastPointerRef.current = { x: e.clientX, y: e.clientY };
+                    if (suppressHoverRef.current && !prev) {
+                      suppressHoverRef.current = false;
+                      return;
+                    }
+                    suppressHoverRef.current = false;
+                    if (index !== active) onHover(index);
+                  }}
                   onMouseDown={(e) => {
                     e.preventDefault();
                     if (!disabled) onPick(entry);
@@ -145,6 +177,7 @@ export const CommandMenu: React.FC<CommandMenuProps> = ({
                   {hint && (
                     <Chip className="font-mono shrink-0 mt-0.5">{hint}</Chip>
                   )}
+                  {isActive && <CornerDownLeft className="w-3.5 h-3.5 shrink-0 text-acc-fg mt-0.5" aria-hidden />}
                 </button>
               </React.Fragment>
             );
@@ -162,6 +195,13 @@ export const CommandMenu: React.FC<CommandMenuProps> = ({
           )}
         </div>
       </div>
+      {entries.length > 0 && (
+        <div className="hidden sm:flex items-center gap-3 px-3 py-1.5 border-t border-hairline bg-surface-2 text-[11px] text-ink-3 select-none">
+          <span className="inline-flex items-center gap-1"><span className="kbd">↑</span><span className="kbd">↓</span> navigate</span>
+          <span className="inline-flex items-center gap-1"><span className="kbd">↵</span><span className="kbd">Tab</span> select</span>
+          <span className="ml-auto inline-flex items-center gap-1"><span className="kbd">esc</span> close</span>
+        </div>
+      )}
     </Surface>
   );
 };

@@ -20,6 +20,7 @@ import { usePanelWidth } from '../ui/usePanelWidth';
 import { SessionStateDot } from '../session/SessionStateDot';
 import { TaskPanel } from '../drawer/TaskPanel';
 import { WorkRail } from './WorkRail';
+import { VoiceControl } from '../../voice/useVoiceConversation';
 
 /**
  * Where open tasks are read and worked on: the board folded into a resizable
@@ -37,6 +38,7 @@ interface TaskWorkspaceProps {
   actions: TaskActions;
   /** The board's live change summaries, keyed by task id. */
   changes: Record<string, TaskChangeSummary>;
+  voice?: VoiceControl;
   onApplyTask: (task: BoardTask) => void;
 }
 
@@ -54,6 +56,7 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
   projects,
   actions,
   changes,
+  voice,
   onApplyTask
 }) => {
   // The manager is opened from its own button, never from the list.
@@ -186,6 +189,7 @@ export const TaskWorkspace: React.FC<TaskWorkspaceProps> = ({
                   onRespond={actions.respond}
                   onMoveTask={actions.moveTask}
                   changedFiles={changedFileCount(changes[task.id], task.changeSummary)}
+                  voice={voice}
                   onApplyTask={onApplyTask}
                 />
               </div>

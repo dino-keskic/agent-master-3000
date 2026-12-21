@@ -154,6 +154,34 @@ test('Task session model', async (t) => {
     assert.strictEqual(sessionRunState(base, { sessionId: 'ses_fork', runState: 'error' }), 'error');
   });
 
+  await t.test('untracked primary link does not inherit task.runState while another live session tracks its state', () => {
+    const primary = link({ sessionId: 'ses_main', kind: 'main' });
+    const runningFork = link({ sessionId: 'ses_fork', kind: 'btw', runState: 'running' });
+    const withRunningFork = task({
+      sessionId: 'ses_main',
+      runState: 'running',
+      sessions: [primary, runningFork]
+    });
+    assert.strictEqual(sessionRunState(withRunningFork, primary), 'idle');
+    assert.strictEqual(sessionRunState(withRunningFork, runningFork), 'running');
+
+    // Legacy tasks with no tracked per-session runState still fall back to task.runState.
+    const legacy = task({
+      sessionId: 'ses_main',
+      runState: 'running',
+      sessions: [primary, link({ sessionId: 'ses_fork', kind: 'btw' })]
+    });
+    assert.strictEqual(sessionRunState(legacy, primary), 'running');
+
+    // A retired tracked session does not disable the legacy fallback.
+    const withRetired = task({
+      sessionId: 'ses_main',
+      runState: 'running',
+      sessions: [primary, link({ sessionId: 'ses_old', kind: 'stage', runState: 'running', archivedAt: 500 })]
+    });
+    assert.strictEqual(sessionRunState(withRetired, primary), 'running');
+  });
+
   await t.test('aggregate ranks a blocked session above a running one', () => {
     assert.strictEqual(
       aggregateRunState([

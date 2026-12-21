@@ -181,6 +181,8 @@ export function listTaskSessions(task: Partial<BoardTask>): TaskSessionLink[] {
       tokenCount: task.tokenCount,
       lastUserMessage: task.lastUserMessage,
       lastMessage: task.lastMessage,
+      turnLastMessage: task.turnLastMessage,
+      lastTurnOutcome: task.lastTurnOutcome,
       runState: task.runState,
       pendingRequest: task.pendingRequest
     });
@@ -247,7 +249,15 @@ export function sessionRunState(
   if (isRetired(link)) return 'idle';
   if (sessionPendingRequest(task, link)) return 'awaiting_input';
   if (link.runState) return link.runState;
-  if (link.sessionId === task.sessionId) return task.runState || 'idle';
+  if (link.sessionId === task.sessionId) {
+    // Only fall back to the task aggregate when no other live session tracks its
+    // own state; otherwise a running fork makes an untracked primary look active.
+    const otherTracked = (task.sessions || []).some(
+      (session) => session.sessionId !== link.sessionId && !isRetired(session) && !!session.runState
+    );
+    if (otherTracked) return 'idle';
+    return task.runState || 'idle';
+  }
   return 'idle';
 }
 

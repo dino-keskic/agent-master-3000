@@ -3,6 +3,7 @@ import { transcriptNamesPath } from '../../shared/transcript/openTargets.js';
 import { DEFAULT_PERMISSION_MODE } from '../../shared/agent/permissions.js';
 import { projectOwning } from '../../shared/board/projectPaths.js';
 import { getSessionChangeSummary } from '../opencode/sessionList.js';
+import { worktreesDir } from '../setup/locations.js';
 import { taskStore } from './taskStore.js';
 
 /** Small reads over board state that more than one caller needs. */
@@ -38,6 +39,7 @@ export function boardRoots(): string[] {
   const settings = taskStore.getSettings();
   const roots = settings.projects.map((project) => project.path);
   if (settings.defaultCwd) roots.push(settings.defaultCwd);
+  roots.push(worktreesDir());
   for (const task of taskStore.getTasks()) {
     if (task.cwd) roots.push(task.cwd);
     for (const link of task.sessions || []) {

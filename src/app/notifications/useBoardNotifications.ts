@@ -56,6 +56,8 @@ export interface BoardNotificationContext {
   onOpenTask: (taskId: string, sessionId?: string) => boolean;
   /** The tasks open in the workspace. Their informational rows are gone. */
   openTaskIds: string[];
+  /** Task ids currently being spoken directly in Voice Mode (avoid double alerts). */
+  quietTaskIds?: string[];
 }
 
 export interface BoardNotifications {
@@ -81,7 +83,7 @@ export interface BoardNotifications {
 }
 
 export function useBoardNotifications(ctx: BoardNotificationContext): BoardNotifications {
-  const { tasks, awaitingCount, settings, updateSettings, onOpenTask, openTaskIds } = ctx;
+  const { tasks, awaitingCount, settings, updateSettings, onOpenTask, openTaskIds, quietTaskIds = [] } = ctx;
   const [inbox, setInbox] = useState(loadInbox);
   const [isPanelOpen, setIsPanelOpen] = useState(false);
   const permission = useSyncExternalStore(subscribeDesktopPermission, desktopPermission, () => 'unsupported' as const);
@@ -130,11 +132,11 @@ export function useBoardNotifications(ctx: BoardNotificationContext): BoardNotif
     }
 
     if (!previous || events.length === 0) return;
-    const notifyable = notifyableRequests(events, settings, isDocumentFocused(), openTaskIds);
+    const notifyable = notifyableRequests(events, settings, isDocumentFocused(), openTaskIds, quietTaskIds);
     if (notifyable.length === 0) return;
     void showDesktopNotifications(coalesceNotifications(notifyable));
     if (resolveNotificationSettings(settings).sound) playNotificationTone();
-  }, [tasks, settings, openTaskIds]);
+  }, [tasks, settings, openTaskIds, quietTaskIds]);
 
   const openSession = useCallback((taskId: string, sessionId?: string) => {
     if (!onOpenTask(taskId, sessionId)) {

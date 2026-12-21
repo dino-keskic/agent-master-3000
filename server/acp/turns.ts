@@ -1,6 +1,8 @@
 import { BoardTask, PromptImage, SessionChoice } from '../../shared/types.js';
+import { isManagerTask } from '../../shared/manager/identity.js';
 import { listTaskSessions } from '../../shared/task/sessions.js';
 import { promptBlocks } from '../../shared/composer/promptImages.js';
+import { wrapVoicePrompt } from '../../shared/voice/voicePrompt.js';
 import { imageKeepBudget, parseImageLimitError } from '../../shared/sessions/imageLimit.js';
 import { loadImageData } from '../board/attachments.js';
 import { cloneSessionWithoutExcessImages } from '../opencode/clone.js';
@@ -55,6 +57,10 @@ export interface StartTurnOptions {
   cwd?: string;
   /** Open and configure the session, then stop: no prompt, no turn. */
   openOnly?: boolean;
+  /** Inject hidden voice conversation instructions on the ACP wire while keeping logs clean. */
+  voiceMode?: boolean;
+  /** Extra hidden context (such as Manager briefing) sent inside the voice wrapper. */
+  voiceContext?: string;
 }
 
 interface RecoveryContext {
@@ -126,9 +132,12 @@ export class TurnRunner {
     if (options?.openOnly) return sessionId;
 
     const prompt = promptMessage || (isNew ? (task.prompt || task.description || task.title) : 'Continue.');
+    const wirePrompt = options?.voiceMode
+      ? wrapVoicePrompt(prompt, options.voiceContext, { manager: isManagerTask(task.id) })
+      : prompt;
     const images = options?.images || [];
     this.emit(task.id, promptEcho(sessionId, promptEchoTitle(!!promptMessage, !!options?.isBtw, isNew), prompt, images));
-    this.dispatch(task, sessionId, prompt, generation, images, {
+    this.dispatch(task, sessionId, wirePrompt, generation, images, {
       isPrimary: target.makePrimary,
       chosen,
       cwd
@@ -239,6 +248,10 @@ export class TurnRunner {
         replayLogs: !hadLogs && sessionId === task.sessionId,
         primary: makePrimary
       });
+    } else if (this.sessions.needsMcpRebind(task.id, sessionId, cwd)) {
+      // Another task in the same folder overwrote `agent-master-3000` while idle;
+      // reload quietly so the shared task MCP points back to this task.
+      await this.sessions.rebindMcp(task.id, sessionId, cwd, makePrimary);
     } else if (makePrimary) {
       this.registry.setPrimary(task.id, sessionId);
     }
@@ -261,6 +274,7 @@ export class TurnRunner {
     if (makePrimary) this.registry.setPrimary(task.id, sessionId);
     this.registry.bind(sessionId, task.id);
     this.registry.setConfigOptions(sessionId, options);
+    this.sessions.noteCreatedSession(sessionId, task.id, cwd);
     this.emit(task.id, sessionBound(sessionId, makePrimary));
     return { sessionId, isNew: true, options };
   }

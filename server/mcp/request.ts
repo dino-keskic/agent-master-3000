@@ -21,6 +21,8 @@ export function toolResult(text: string, isError = false): ToolResult {
   return { content: [{ type: 'text', text }], isError };
 }
 
+const BOARD_REQUEST_TIMEOUT_MS = 30_000;
+
 export async function boardRequest(
   ctx: BoardMcpContext,
   method: string,
@@ -34,7 +36,8 @@ export async function boardRequest(
   const res = await fetchFn(`${ctx.boardUrl.replace(/\/+$/, '')}${pathname}`, {
     method,
     headers,
-    body: body !== undefined ? JSON.stringify(body) : undefined
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+    ...(ctx.fetchFn ? {} : { signal: AbortSignal.timeout(BOARD_REQUEST_TIMEOUT_MS) })
   });
   const text = await res.text();
   let json: unknown = null;

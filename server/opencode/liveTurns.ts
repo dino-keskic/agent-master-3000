@@ -1,5 +1,5 @@
 import { LIVE_TURN_SILENCE_MS, isAbandonedTurn } from '../../shared/turns/abandoned.js';
-import { readDb, readDbIsV2 } from './db.js';
+import { readDb, readDbHasV2Parts, readDbIsV2 } from './db.js';
 
 /**
  * How long a turn may sit without `time.completed` (thinking, a long test)
@@ -79,23 +79,44 @@ type LastMessage = { sid: string; role: string | null; completed: number | strin
  *
  * Sessions still in the 1.x tables a migration left are long finished.
  */
-function v2Reads(db: NonNullable<ReturnType<typeof readDb>>) {
+function v2Reads(db: NonNullable<ReturnType<typeof readDb>>, hasParts: boolean) {
   const newest = (types: string) => `SELECT id FROM main.session_message
     WHERE session_id = ? AND type IN (${types}) ORDER BY time_created DESC, id DESC LIMIT 1`;
   const last = db.prepare(`
     SELECT m.session_id AS sid, m.type AS role, m.data ->> '$.time.completed' AS completed, m.time_updated AS t
     FROM main.session_message m WHERE m.id = (${newest(`'user', 'assistant'`)})`);
-  const running = db.prepare(`
+  const runningInline = db.prepare(`
     SELECT 1 FROM main.session_message m, json_each(m.data, '$.content') c
     WHERE m.id = (${newest(`'assistant'`)}) AND m.time_updated >= ?
-      AND lower(coalesce(c.value ->> '$.state.status', '')) IN ('running', 'pending', 'in_progress')
+      AND json_type(m.data, '$.content') = 'array'
+      AND lower(coalesce(c.value ->> '$.state.status', '')) IN ('running', 'pending', 'in_progress', 'streaming')
     LIMIT 1`);
+  const runningSplit = hasParts
+    ? db.prepare(`
+        SELECT 1 FROM main.session_part p
+        WHERE p.message_id = (${newest(`'assistant'`)})
+          AND p.time_updated >= ?
+          AND p.type = 'tool'
+          AND lower(coalesce(p.data ->> '$.state.status', '')) IN ('running', 'pending', 'in_progress', 'streaming')
+        LIMIT 1`)
+    : null;
   return {
-    writes: (ids: string[]) => db.prepare(`SELECT session_id AS sid, MAX(time_updated) AS t
-      FROM main.session_message WHERE session_id IN (${ids.map(() => '?').join(', ')}) GROUP BY session_id`)
-      .all(...ids) as { sid: string; t: number | null }[],
+    writes: (ids: string[]) => {
+      const placeholders = ids.map(() => '?').join(', ');
+      const messageWrites = db.prepare(`SELECT session_id AS sid, MAX(time_updated) AS t
+        FROM main.session_message WHERE session_id IN (${placeholders}) GROUP BY session_id`)
+        .all(...ids) as { sid: string; t: number | null }[];
+      if (!hasParts) return messageWrites;
+      const partWrites = db.prepare(`SELECT session_id AS sid, MAX(time_updated) AS t
+        FROM main.session_part WHERE session_id IN (${placeholders}) GROUP BY session_id`)
+        .all(...ids) as { sid: string; t: number | null }[];
+      return [...messageWrites, ...partWrites];
+    },
     lastMessages: (ids: string[]) => ids.flatMap((id) => last.all(id) as LastMessage[]),
-    running: (ids: string[], since: number) => ids.filter((id) => running.get(id, since)).map((sid) => ({ sid }))
+    running: (ids: string[], since: number) =>
+      ids
+        .filter((id) => Boolean(runningInline.get(id, since) || runningSplit?.get(id, since)))
+        .map((sid) => ({ sid }))
   };
 }
 
@@ -172,7 +193,7 @@ function liveSessions(rootIds: string[], now: number, boardStartedAt: number): {
     const clock = writeClock(now, boardStartedAt);
     const sessionIds = candidates.map((row) => row.id);
     const since = now - LIVE_TURN_WINDOW_MS;
-    const reads = readDbIsV2() ? v2Reads(db) : v1Reads(db);
+    const reads = readDbIsV2() ? v2Reads(db, readDbHasV2Parts()) : v1Reads(db);
 
     for (const row of reads.writes(sessionIds)) clock.saw(row.sid, row.t);
 

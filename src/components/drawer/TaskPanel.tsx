@@ -1,7 +1,9 @@
 import React, { useCallback, useRef, useState } from 'react';
 import { Drawer, Tooltip } from '@mantine/core';
 import { useMediaQuery } from '@mantine/hooks';
-import { PanelRight } from 'lucide-react';
+import { AudioLines, PanelRight } from 'lucide-react';
+import { VoiceControl } from '../../voice/useVoiceConversation';
+import { VOICE_SHORTCUT_LABEL } from '../../../shared/voice/voiceShortcut';
 import { TaskSidebar } from '../sidebar/TaskSidebar';
 import { DrawerTitleBar } from './DrawerTitleBar';
 import { DrawerMainPane } from './DrawerMainPane';
@@ -23,8 +25,8 @@ import { BoardColumn, BoardTask, PermissionAnswer, ProjectFolder, PromptImage } 
 import { MAX_PANES } from '../../../shared/board/splitLayout';
 import { TASK_SIDEBAR_BOUNDS, resizedWidth } from '../../../shared/board/panelResize';
 import { MOBILE_BREAKPOINT_PX, showBackInPanelHeader, sidebarPresentation } from '../../../shared/board/viewport';
-import { sessionCwd, taskSessionViews } from '../../../shared/task/sessions';
-import { resolveViewedSession, transcriptPending } from '../../../shared/task/viewedSession';
+import { isSessionBusy, sessionCwd, taskSessionViews } from '../../../shared/task/sessions';
+import { resolveViewedSession, transcriptPending, viewedFolderGone } from '../../../shared/task/viewedSession';
 import { blankSessionPending, drawerTranscript } from '../../../shared/task/drawerTranscript';
 import { queuedForSession } from '../../../shared/turns/queue';
 import { isManagerTask } from '../../../shared/manager/identity';
@@ -60,6 +62,7 @@ interface TaskPanelProps {
   onMoveTask: (taskId: string, columnId: string) => void | Promise<void>;
   /** How many files the task has changed, for the Changes tab's badge. */
   changedFiles: number;
+  voice?: VoiceControl;
   /** Fold a server snapshot into board state (comment writes, etc.). */
   onApplyTask?: (task: BoardTask) => void;
 }
@@ -97,16 +100,23 @@ export const TaskPanel: React.FC<TaskPanelProps> = ({
   onRespond,
   onMoveTask,
   changedFiles,
+  voice,
   onApplyTask
 }) => {
   const focusHandled = useCallback(() => onFocusHandled(task.id), [onFocusHandled, task.id]);
   const state = useDrawerState(task, focusSessionId, focusHandled);
   const sessionId = state.activeSessionId || task.activeSessionId || task.sessionId;
+  const viewedLink = taskSessionViews(task).find((s) => s.sessionId === sessionId);
+  const viewedBusy = viewedLink
+    ? isSessionBusy(viewedLink.runState)
+    : (!sessionId ? isSessionBusy(task.runState) : false);
   const { editors, primaryEditor, subagents, sideSessionLogs } = useDrawerData(
     task.id,
     task.subagentCount,
     sessionId,
-    task.runState === 'running'
+    task.runState === 'running',
+    viewedBusy,
+    Boolean(sessionId && !viewedLink)
   );
   // The details are about the task, not the conversation, so they wait behind
   // a toggle and the transcript gets the width. Mobile always keeps them in an
@@ -154,6 +164,7 @@ export const TaskPanel: React.FC<TaskPanelProps> = ({
     sessionId,
     cwd: viewedCwd,
     onViewSession: state.viewSession,
+    onApplyTask,
     onStartBlank: state.startBlank,
     onCancelBlank: state.cancelBlank,
     onClearComposer: () => state.setPromptText(''),
@@ -276,6 +287,36 @@ export const TaskPanel: React.FC<TaskPanelProps> = ({
                   />
                 </div>
               )}
+              {voice && (
+                <Tooltip
+                  label={
+                    voice.active
+                      ? `Stop voice mode (${VOICE_SHORTCUT_LABEL})`
+                      : `Start voice mode (${VOICE_SHORTCUT_LABEL})`
+                  }
+                  withArrow
+                >
+                  <button
+                    type="button"
+                    className={`icon-btn w-8 h-8 sm:w-7 sm:h-7 relative${voice.active ? ' is-on' : ''}`}
+                    aria-label={voice.active ? 'Stop voice mode' : 'Start voice mode'}
+                    aria-pressed={voice.active}
+                    onClick={voice.onToggle}
+                  >
+                    <AudioLines className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                    {voice.active && (
+                      <span
+                        className={`absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full ${
+                          voice.phase === 'speaking' || voice.phase === 'thinking'
+                            ? 'bg-acc-fg animate-pulse'
+                            : 'bg-ok'
+                        }`}
+                        aria-hidden="true"
+                      />
+                    )}
+                  </button>
+                </Tooltip>
+              )}
               {!isStudioTab && (
                 <Tooltip label={detailsActive ? 'Hide task details' : 'Show task details'} withArrow>
                   <button
@@ -312,7 +353,8 @@ export const TaskPanel: React.FC<TaskPanelProps> = ({
           queuingPrompts={pending.queuing}
           awaitingTranscript={!startingBlank && transcriptPending(task, view, fetchedLogs)}
           viewedCwd={viewedCwd}
-          folderGone={task.cwdExists === false}
+          folderGone={viewedFolderGone(task, view)}
+          onMoveFolder={manager ? undefined : () => state.setMoving(view.isSideSession && sessionId ? sessionId : null)}
           state={state}
           actions={actions}
           primaryEditor={primaryEditor}

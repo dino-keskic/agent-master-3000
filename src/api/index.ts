@@ -22,6 +22,7 @@ import { skillsApi } from './skills';
 import { spendApi } from './spend';
 import { tasksApi } from './tasks';
 import { toolsApi } from './tools';
+import { voiceApi } from './voice';
 
 export { ApiError } from './http';
 export type { BoardResponse, ConfigOptionsResponse } from './board';
@@ -47,5 +48,6 @@ export const api = {
   ...spendApi,
   ...editorsApi,
   ...managerApi,
-  ...remoteAccessApi
+  ...remoteAccessApi,
+  ...voiceApi
 };

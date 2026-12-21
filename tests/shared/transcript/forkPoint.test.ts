@@ -23,6 +23,26 @@ test('isNoiseLog filters routine turn-ended chatter while keeping real notices',
   assert.strictEqual(isNoiseLog(makeLog({ type: 'info', text: 'Agent finished this turn.' })), true);
   assert.strictEqual(isNoiseLog(makeLog({ type: 'info', text: 'Compacted session context.' })), false);
   assert.strictEqual(isNoiseLog(makeLog({ type: 'agent_say', text: 'Agent finished this turn.' })), false);
+
+  assert.strictEqual(isNoiseLog(makeLog({ type: 'agent_say', text: '[[AM3000_NO_REPLY]]' })), true);
+  assert.strictEqual(isNoiseLog(makeLog({ type: 'agent_say', text: '`[[AM3000_NO_REPLY]]`.' })), true);
+  assert.strictEqual(isNoiseLog(makeLog({ type: 'agent_say', text: '[[AM3000_NO' })), true);
+  assert.strictEqual(
+    isNoiseLog(makeLog({
+      type: 'agent_say',
+      text: '[[AM3000_NO_REPLY]]\n\n<dcp-system-reminder>Evaluate the conversation.</dcp-system-reminder>\n\n@113@'
+    })),
+    true
+  );
+  assert.strictEqual(
+    isNoiseLog(makeLog({
+      type: 'agent_say',
+      text: '<dcp-system-reminder>Evaluate the conversation.</dcp-system-reminder>\n@113@'
+    })),
+    true
+  );
+  assert.strictEqual(isNoiseLog(makeLog({ type: 'agent_say', text: '[App.tsx](file:///a)' })), false);
+  assert.strictEqual(isNoiseLog(makeLog({ type: 'agent_say', text: 'All tests pass.' })), false);
 });
 
 test('forkableMessageId reads explicit messageId or extracts V2 part prefix', () => {

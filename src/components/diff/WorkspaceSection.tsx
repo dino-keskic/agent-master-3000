@@ -3,7 +3,7 @@ import { Text } from '@mantine/core';
 import { FolderGit2, GitBranch } from 'lucide-react';
 import { ChangelogComment } from '../../../shared/types';
 import { workspaceTitle } from '../../../shared/task/workspaces';
-import { WorkspaceDiff } from '../../api';
+import { DiffScope, WorkspaceDiff } from '../../api';
 import { FileBlock } from './FileBlock';
 import { DraftControls, ThreadControls } from './controls';
 
@@ -18,6 +18,9 @@ import { DraftControls, ThreadControls } from './controls';
  */
 
 export interface WorkspaceSectionProps {
+  taskId: string;
+  scope: DiffScope;
+  revision: number;
   workspace: WorkspaceDiff;
   /** The notes on this folder, already narrowed to it. */
   comments: ChangelogComment[];
@@ -28,6 +31,7 @@ export interface WorkspaceSectionProps {
   onOpenFile?: (path: string, line?: number, cwd?: string) => void;
   drafts: DraftControls;
   threads: ThreadControls;
+  onJumpToComment?: (commentId: string) => void;
   emptyLabel: string;
 }
 
@@ -55,6 +59,9 @@ const WorkspaceHeader: React.FC<{ workspace: WorkspaceDiff }> = ({ workspace }) 
 );
 
 export const WorkspaceSection: React.FC<WorkspaceSectionProps> = ({
+  taskId,
+  scope,
+  revision,
   workspace,
   comments,
   alone,
@@ -63,6 +70,7 @@ export const WorkspaceSection: React.FC<WorkspaceSectionProps> = ({
   onOpenFile,
   drafts,
   threads,
+  onJumpToComment,
   emptyLabel
 }) => (
   <div className={alone ? undefined : 'mb-4 border-t border-line/60 pt-2 first:border-t-0 first:pt-0'}>
@@ -86,6 +94,9 @@ export const WorkspaceSection: React.FC<WorkspaceSectionProps> = ({
         {workspace.files.map((file) => (
           <FileBlock
             key={`${file.status}:${file.path}`}
+            taskId={taskId}
+            scope={scope}
+            revision={revision}
             file={file}
             cwd={workspace.cwd}
             comments={comments}
@@ -94,6 +105,7 @@ export const WorkspaceSection: React.FC<WorkspaceSectionProps> = ({
             onOpenFile={onOpenFile && ((path, line) => onOpenFile(path, line, workspace.cwd))}
             drafts={drafts}
             threads={threads}
+            onJumpToComment={onJumpToComment}
           />
         ))}
       </>

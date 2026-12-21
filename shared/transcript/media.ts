@@ -98,6 +98,14 @@ export interface ResolvedMedia {
   localPath?: string;
 }
 
+export type VideoLinkSegment =
+  | { kind: 'text'; text: string }
+  | { kind: 'video'; text: string; target: string; resolved: ResolvedMedia };
+
+const LEADING_JUNK = /^[([{<'"*]+/;
+const TRAILING_JUNK = /[.,;:!?)\]}>'"*]+$/;
+const SHELL_NOISE = /(?:&&|\|\||[;|><"'`]| --| -| \/)/;
+
 /**
  * Resolve a markdown media target (`![alt](src)`) into a safe browser URL and
  * kind, or null when the target is unsafe or points at a non-media local file.
@@ -148,6 +156,92 @@ export function resolveMediaTarget(
   if (!ctx.cwd || !ctx.cwd.startsWith('/')) return null;
   const absPath = normalizePosix(`${ctx.cwd}/${clean}`);
   return { kind, url: mediaApiUrl(absPath, ctx.taskId), localPath: absPath };
+}
+
+/**
+ * Resolve a markdown link target (`[label](href)`, `<url>`, or bare `https://…`)
+ * as an embeddable video when `href` points to a supported video file or URL.
+ */
+export function resolveVideoLink(
+  href: string,
+  ctx: { cwd?: string; taskId?: string } = {}
+): ResolvedMedia | null {
+  const resolved = resolveMediaTarget(href, ctx);
+  return resolved?.kind === 'video' ? resolved : null;
+}
+
+/**
+ * Interpret a single token (an inline code span or a whitespace-delimited prose
+ * token) as a local video path, rejecting shell commands, globs, bare filenames
+ * without a directory, and domain-like prefixes.
+ */
+export function parseVideoPathToken(
+  raw: string,
+  ctx: { cwd?: string; taskId?: string } = {}
+): ResolvedMedia | null {
+  const token = raw.trim();
+  if (!token || /[\r\n\t]/.test(token)) return null;
+
+  if (/^file:\/\//i.test(token)) {
+    return resolveVideoLink(token, ctx);
+  }
+
+  if (URI_SCHEME.test(token)) return null;
+  if (token.startsWith('~') || /[{}*?]/.test(token)) return null;
+  if (mediaKindForPath(token) !== 'video') return null;
+
+  if (token.startsWith('/')) {
+    if (SHELL_NOISE.test(token)) return null;
+    if (token.split('/').some((part) => /^\.\.+$/.test(part))) return null;
+    return resolveVideoLink(token, ctx);
+  }
+
+  if (/\s/.test(token) || token.includes(':')) return null;
+  const hasExplicitRelative = token.startsWith('./');
+  const relative = hasExplicitRelative ? token.slice(2) : token;
+  if (!hasExplicitRelative && !relative.includes('/')) return null;
+  if (relative.startsWith('-') || relative.startsWith('/')) return null;
+
+  const parts = relative.split('/');
+  if (parts.some((part) => part === '' || /^\.+$/.test(part))) return null;
+  if (parts.length > 1 && (parts[0] ?? '').slice(1).includes('.')) return null;
+
+  return resolveVideoLink(token, ctx);
+}
+
+/**
+ * Split prose into plain text and bare local video paths, whitespace token by
+ * whitespace token, so agents that cite `/tmp/demo.mp4` or `clips/demo.webm`
+ * without markdown syntax still get an inline player.
+ */
+export function splitVideoLinks(
+  text: string,
+  ctx: { cwd?: string; taskId?: string } = {}
+): VideoLinkSegment[] {
+  const segments: VideoLinkSegment[] = [];
+  if (!text) return segments;
+
+  const tokens = /\S+/g;
+  let plainStart = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = tokens.exec(text)) !== null) {
+    const raw = match[0];
+    const lead = LEADING_JUNK.exec(raw)?.[0].length ?? 0;
+    const value = raw.slice(lead).replace(TRAILING_JUNK, '');
+    if (!value) continue;
+
+    const resolved = parseVideoPathToken(value, ctx);
+    if (!resolved) continue;
+
+    const start = match.index + lead;
+    if (start > plainStart) segments.push({ kind: 'text', text: text.slice(plainStart, start) });
+    segments.push({ kind: 'video', text: value, target: value, resolved });
+    plainStart = start + value.length;
+  }
+
+  if (plainStart < text.length) segments.push({ kind: 'text', text: text.slice(plainStart) });
+  return segments;
 }
 
 /** Whether a MIME type is a safe image or video type for transcript playback. */

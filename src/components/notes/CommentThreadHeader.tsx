@@ -11,6 +11,8 @@ interface CommentThreadHeaderProps {
   thread: CommentThread;
   resolved: boolean;
   showAnchor: boolean;
+  /** 1-based badge number when the thread is pinned to an image spot. */
+  pinNumber?: number;
   onResolve: (commentId: string, resolved: boolean) => void | Promise<void>;
 }
 
@@ -19,6 +21,7 @@ export const CommentThreadHeader: React.FC<CommentThreadHeaderProps> = ({
   thread,
   resolved,
   showAnchor,
+  pinNumber,
   onResolve
 }) => (
   <div
@@ -31,6 +34,16 @@ export const CommentThreadHeader: React.FC<CommentThreadHeaderProps> = ({
       {resolved && (
         <span className="font-mono text-[11px] uppercase font-semibold text-run-fg shrink-0">
           resolved
+        </span>
+      )}
+      {pinNumber != null && (
+        <span
+          className={`inline-flex items-center justify-center w-4 h-4 rounded-full text-[10px] font-mono font-bold shrink-0 ${
+            resolved ? 'bg-surface-3 text-ink-3' : 'bg-accent text-white'
+          }`}
+          title={`Pin #${pinNumber}`}
+        >
+          {pinNumber}
         </span>
       )}
       {showAnchor && (

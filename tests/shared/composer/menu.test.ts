@@ -5,8 +5,12 @@ import {
   applyMenuEntry,
   composerMenuEntries,
   composerMenuHint,
+  composerMenuKeyAction,
+  firstEnabledMenuIndex,
+  isMenuEntryDisabled,
   looksLikeTicket,
-  moveMenuActive
+  moveMenuActive,
+  resolveMenuActive
 } from '../../../shared/composer/menu.js';
 import { FileItem, MentionItem } from '../../../shared/trackers/mentions.js';
 import { SlashCommand } from '../../../shared/composer/slashCommands.js';
@@ -129,12 +133,119 @@ test('picking a row', async (t) => {
   });
 });
 
-test('moving through the rows wraps at both ends', () => {
-  assert.strictEqual(moveMenuActive(0, 3, 1), 1);
-  assert.strictEqual(moveMenuActive(2, 3, 1), 0);
-  assert.strictEqual(moveMenuActive(0, 3, -1), 2);
-  // An empty menu has nowhere to move to.
-  assert.strictEqual(moveMenuActive(0, 0, 1), 0);
+test('disabled state and initial active row resolution', async (t) => {
+  const disabledCmd: ComposerMenuEntry = {
+    kind: 'command',
+    id: 'cmd:disabled',
+    command: command('address-comments', { disabled: true, insert: '' })
+  };
+  const emptyInsertCmd: ComposerMenuEntry = {
+    kind: 'command',
+    id: 'cmd:empty',
+    command: command('empty', { insert: '' })
+  };
+  const enabledCmd: ComposerMenuEntry = {
+    kind: 'command',
+    id: 'cmd:review',
+    command: command('review')
+  };
+  const fileEntry: ComposerMenuEntry = { kind: 'file', id: 'f:a', file: file('src/a.ts') };
+  const mentionEntry: ComposerMenuEntry = { kind: 'mention', id: 'm:1', mention: ticket };
+
+  await t.test('identifies disabled commands vs selectable entries', () => {
+    assert.strictEqual(isMenuEntryDisabled(disabledCmd), true);
+    assert.strictEqual(isMenuEntryDisabled(emptyInsertCmd), true);
+    assert.strictEqual(isMenuEntryDisabled(enabledCmd), false);
+    assert.strictEqual(isMenuEntryDisabled(fileEntry), false);
+    assert.strictEqual(isMenuEntryDisabled(mentionEntry), false);
+  });
+
+  await t.test('skips leading disabled row such as empty /address comments', () => {
+    const entries = [disabledCmd, enabledCmd, fileEntry];
+    assert.strictEqual(firstEnabledMenuIndex(entries), 1);
+    assert.strictEqual(resolveMenuActive(entries, -1), 1);
+    assert.strictEqual(resolveMenuActive(entries, 0), 1);
+    assert.strictEqual(resolveMenuActive(entries, 2), 2);
+  });
+
+  await t.test('clamps out-of-bounds candidates and handles empty or all-disabled lists', () => {
+    const entries = [disabledCmd, enabledCmd];
+    assert.strictEqual(resolveMenuActive(entries, 5), 1);
+    assert.strictEqual(resolveMenuActive([disabledCmd, emptyInsertCmd], 0), -1);
+    assert.strictEqual(resolveMenuActive([], 0), -1);
+  });
+});
+
+test('moving through the rows skips disabled entries and wraps at both ends', async (t) => {
+  const disabled = (id: string): ComposerMenuEntry => ({
+    kind: 'command',
+    id: `c:${id}`,
+    command: command(id, { disabled: true, insert: '' })
+  });
+  const enabled = (id: string): ComposerMenuEntry => ({
+    kind: 'command',
+    id: `c:${id}`,
+    command: command(id)
+  });
+
+  await t.test('plain list wraps forward and backward', () => {
+    const entries = [enabled('a'), enabled('b'), enabled('c')];
+    assert.strictEqual(moveMenuActive(entries, 0, 1), 1);
+    assert.strictEqual(moveMenuActive(entries, 2, 1), 0);
+    assert.strictEqual(moveMenuActive(entries, 0, -1), 2);
+  });
+
+  await t.test('skips leading, middle, and trailing disabled rows', () => {
+    const entries = [disabled('d0'), enabled('a'), disabled('d2'), enabled('b'), disabled('d4')];
+    assert.strictEqual(moveMenuActive(entries, 1, 1), 3);
+    assert.strictEqual(moveMenuActive(entries, 3, 1), 1);
+    assert.strictEqual(moveMenuActive(entries, 1, -1), 3);
+    assert.strictEqual(moveMenuActive(entries, 3, -1), 1);
+  });
+
+  await t.test('moves from unset (-1) to first enabled forward or last enabled backward', () => {
+    const entries = [disabled('d0'), enabled('a'), enabled('b'), disabled('d3')];
+    assert.strictEqual(moveMenuActive(entries, -1, 1), 1);
+    assert.strictEqual(moveMenuActive(entries, -1, -1), 2);
+  });
+
+  await t.test('single enabled entry surrounded by disabled rows stays on itself', () => {
+    const entries = [disabled('d0'), enabled('only'), disabled('d2')];
+    assert.strictEqual(moveMenuActive(entries, 1, 1), 1);
+    assert.strictEqual(moveMenuActive(entries, 1, -1), 1);
+  });
+
+  await t.test('empty or all-disabled menu returns -1', () => {
+    assert.strictEqual(moveMenuActive([], 0, 1), -1);
+    assert.strictEqual(moveMenuActive([disabled('d0'), disabled('d1')], 0, -1), -1);
+  });
+});
+
+test('composerMenuKeyAction handles menu keys without breaking submit or composing', () => {
+  const open = { open: true, hasEntries: true, hasActive: true };
+  assert.strictEqual(composerMenuKeyAction({ key: 'ArrowDown' }, open), 'next');
+  assert.strictEqual(composerMenuKeyAction({ key: 'ArrowUp' }, open), 'prev');
+  assert.strictEqual(composerMenuKeyAction({ key: 'n', ctrlKey: true }, open), 'next');
+  assert.strictEqual(composerMenuKeyAction({ key: 'p', ctrlKey: true }, open), 'prev');
+  assert.strictEqual(composerMenuKeyAction({ key: 'Enter' }, open), 'pick');
+  assert.strictEqual(composerMenuKeyAction({ key: 'Tab' }, open), 'pick');
+  assert.strictEqual(composerMenuKeyAction({ key: 'Escape' }, open), 'dismiss');
+  assert.strictEqual(
+    composerMenuKeyAction({ key: 'Escape' }, { open: true, hasEntries: false, hasActive: false }),
+    'dismiss'
+  );
+  assert.strictEqual(
+    composerMenuKeyAction({ key: 'Enter' }, { open: true, hasEntries: true, hasActive: false }),
+    'noop'
+  );
+
+  // Modified keys, IME composition, and closed menus stay untouched.
+  assert.strictEqual(composerMenuKeyAction({ key: 'Enter', metaKey: true }, open), null);
+  assert.strictEqual(composerMenuKeyAction({ key: 'Enter', ctrlKey: true }, open), null);
+  assert.strictEqual(composerMenuKeyAction({ key: 'Enter', shiftKey: true }, open), null);
+  assert.strictEqual(composerMenuKeyAction({ key: 'ArrowDown', shiftKey: true }, open), null);
+  assert.strictEqual(composerMenuKeyAction({ key: 'Enter', isComposing: true }, open), null);
+  assert.strictEqual(composerMenuKeyAction({ key: 'ArrowDown' }, { open: false, hasEntries: true, hasActive: true }), null);
 });
 
 test('an empty menu says what it was able to search', () => {

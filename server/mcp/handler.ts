@@ -82,6 +82,7 @@ export async function handleBoardTool(
 ): Promise<ToolResult> {
   if (!ctx.taskId) return toolResult('No task is bound to these board tools.', true);
   const input = args || {};
+
   if (isManagerTool(name)) {
     if (!isManagerTask(ctx.taskId)) return toolResult(`${name} is only for the board's manager.`, true);
     return handleManagerTool(name, input, ctx);

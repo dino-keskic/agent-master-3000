@@ -1,5 +1,8 @@
 import { BoardTask, NotificationSettings, PendingRequest } from '../types.js';
 import { listTaskSessions, sessionPendingRequest, sessionRunState } from '../task/sessions.js';
+import { flattenMarkdown } from '../transcript/markdownPreview.js';
+import { stripDcpArtifacts } from '../transcript/dcp.js';
+import { isVoiceIgnoreReply } from '../voice/voicePrompt.js';
 import { NotificationEvent, shouldNotify } from './settings.js';
 import { notificationTag, sessionInboxKey } from './tags.js';
 
@@ -60,13 +63,39 @@ export interface DesktopNotification {
 
 const SUMMARY_TAG = 'agent-master-3000:summary';
 
+/** Strip markdown decoration so OS notifications read cleanly as plain prose. */
+export function notificationSummaryText(raw: string | undefined, max = 220): string | undefined {
+  if (!raw || isVoiceIgnoreReply(raw)) return undefined;
+  const stripped = stripDcpArtifacts(raw);
+  if (!stripped) return undefined;
+  const cleaned = flattenMarkdown(
+    stripped
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+      .replace(/`([^`]*)`/g, '$1')
+      .replace(/\*\*([^*]+)\*\*/g, '$1')
+      .replace(/__([^_]+)__/g, '$1')
+      .replace(/~~([^~]+)~~/g, '$1')
+  )
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return undefined;
+  if (cleaned.length <= max) return cleaned;
+  const slice = cleaned.slice(0, max);
+  const cut = slice.lastIndexOf(' ');
+  const clipped = (cut > Math.floor(max * 0.55) ? slice.slice(0, cut) : slice).trimEnd();
+  return /[.!?…]$/.test(clipped) ? clipped : `${clipped}…`;
+}
+
 export function buildNotification(request: NotificationRequest): DesktopNotification {
-  const detail = [request.taskTitle, request.detail].filter((part) => !!part).join(' — ');
-  const body = detail || request.taskId;
+  const header = [request.taskTitle, request.projectName].filter((part) => !!part).join(' · ');
+  const detail = notificationSummaryText(request.detail, 220);
+  const body = header && detail
+    ? `${header}\n${detail}`
+    : (header || detail || request.taskId);
   return {
     tag: notificationTag(request.taskId, request.sessionId),
     title: `${request.taskId} ${EVENT_COPY[request.event].headline}`,
-    body: request.projectName ? `${body} · ${request.projectName}` : body,
+    body,
     taskId: request.taskId,
     sessionId: request.sessionId
   };
@@ -172,7 +201,24 @@ export function detectNotificationEvents(
     } else if (nextState === 'error' && prevState !== 'error') {
       events.push(notificationRequestFor(next, session.sessionId, 'error', session.error || next.error));
     } else if (nextState === 'idle' && prevState === 'running') {
-      events.push(notificationRequestFor(next, session.sessionId, 'turn_complete', session.lastMessage || next.lastMessage));
+      const isPrimary = session.sessionId === next.sessionId;
+      const outcome = session.lastTurnOutcome ?? (isPrimary ? next.lastTurnOutcome : undefined);
+      if (outcome === 'stopped' || outcome === 'opened' || outcome === 'no_update') continue;
+
+      const rawReply =
+        session.turnLastMessage
+        ?? (isPrimary ? next.turnLastMessage : undefined)
+        ?? session.lastMessage
+        ?? (isPrimary ? next.lastMessage : undefined);
+      if (rawReply && (isVoiceIgnoreReply(rawReply) || !stripDcpArtifacts(rawReply))) continue;
+      events.push(
+        notificationRequestFor(
+          next,
+          session.sessionId,
+          'turn_complete',
+          notificationSummaryText(rawReply, 220)
+        )
+      );
     }
   }
 
@@ -212,9 +258,11 @@ export function notifyableRequests(
   requests: NotificationRequest[],
   settings: Partial<NotificationSettings> | undefined,
   documentFocused: boolean,
-  openTaskIds: readonly string[] = []
+  openTaskIds: readonly string[] = [],
+  quietTaskIds: readonly string[] = []
 ): NotificationRequest[] {
   return requests.filter((request) => {
+    if (quietTaskIds.includes(request.taskId)) return false;
     if (documentFocused && openTaskIds.includes(request.taskId)) return false;
     return shouldNotify(request.event, settings, documentFocused);
   });

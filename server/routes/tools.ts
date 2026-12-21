@@ -3,6 +3,7 @@ import { sessionTranscript } from '../../shared/task/logs.js';
 import { listTaskSessions, sessionCwd } from '../../shared/task/sessions.js';
 import { toolUsage } from '../../shared/agent/tools.js';
 import { acpManager } from '../acp/client.js';
+import { isManagerTask } from '../../shared/manager/identity.js';
 import { IdParams, route } from '../http/app.js';
 import { taskStore } from '../board/taskStore.js';
 import { clearOpencodeSnapshots, sessionToolInventory } from '../toolCatalog/index.js';
@@ -30,6 +31,7 @@ export function registerToolRoutes(app: Express, { orchestrator }: RouteContext)
         agent: link?.agent || task.agent,
         usage: toolUsage(logs, sessionId),
         includeBoardTools: true,
+        isManager: isManagerTask(task.id),
         refresh: req.query.refresh === '1',
         policy: taskStore.getSettings().toolPolicy || {},
         agentPolicy: taskStore.getSettings().agentToolPolicy || {},

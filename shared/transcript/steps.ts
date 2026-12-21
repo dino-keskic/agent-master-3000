@@ -1,4 +1,4 @@
-import { TaskLogItem } from '../types.js';
+import { TaskLogItem, TaskRunState } from '../types.js';
 import { isSubagentTool, toolKind, ToolKind } from '../agent/toolCall.js';
 
 /**
@@ -30,13 +30,27 @@ export type TranscriptBlock =
 export const MIN_FOLDED_STEPS = 2;
 
 /**
- * Work, as opposed to conversation. A subagent call is left out: it is a
- * doorway into another session, and folding it away hides the door.
+ * Work, as opposed to conversation. Thoughts stay out so reasoning remains a
+ * first-class entry that separates tool runs; subagent calls stay out because
+ * each one is a doorway into another session.
  */
 function isStep(log: TaskLogItem): boolean {
-  if (log.type === 'thought') return true;
   if (log.type !== 'tool_call') return false;
   return !(log.toolCall && isSubagentTool(log.toolCall.name));
+}
+
+/**
+ * The reasoning entry belonging to the current in-flight turn: the latest
+ * non-empty thought before any `agent_say` or `user_say` settles it.
+ */
+export function activeThoughtId(logs: TaskLogItem[], runState: TaskRunState): string | undefined {
+  if (runState !== 'running' && runState !== 'awaiting_input') return undefined;
+  for (let i = logs.length - 1; i >= 0; i--) {
+    const log = logs[i]!;
+    if (log.type === 'user_say' || log.type === 'agent_say') return undefined;
+    if (log.type === 'thought' && log.text.trim()) return log.id;
+  }
+  return undefined;
 }
 
 function kindOf(log: TaskLogItem): ToolKind {

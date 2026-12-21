@@ -73,7 +73,7 @@ export const InboxRow: React.FC<InboxRowProps> = ({
         </Chip>
       </div>
 
-      <p className={`m-0 text-[12.5px] leading-snug ${live ? 'text-wait-fg font-medium' : 'text-ink-2'}`}>
+      <p className={`m-0 text-[12.5px] leading-snug line-clamp-3 whitespace-pre-wrap break-words ${live ? 'text-wait-fg font-medium' : 'text-ink-2'}`}>
         {item.detail || eventHeadline(item.event)}
       </p>
 

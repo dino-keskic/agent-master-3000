@@ -60,7 +60,7 @@ export class OpenCodeSync {
         const { sessionId } = link;
         // A session linked while the read was out has no answer in it yet.
         if (!asked.has(sessionId)) continue;
-        const state = link.runState ?? (sessionId === task.sessionId ? task.runState : 'idle');
+        const state = sessionRunState(task, link);
         if (!this.isOursToJudge(task.id, sessionId, state)) continue;
 
         const ocActive = active.has(sessionId);
@@ -82,14 +82,43 @@ export class OpenCodeSync {
     }
   }
 
-  /** Set idle now; publish once the finished sessions' final cost has been read. */
+  private sessionHasTurnReply(task: BoardTask | undefined, sessionId: string): boolean {
+    if (!task) return false;
+    const link = task.sessions?.find((s) => s.sessionId === sessionId);
+    if (link?.turnLastMessage?.trim()) return true;
+    if (sessionId === task.sessionId && task.turnLastMessage?.trim()) return true;
+    return false;
+  }
+
+  /** Set idle once any new OpenCode transcript lines are folded in; publish once cost is read. */
   private async adoptIdle(sessions: { taskId: string; sessionId: string }[]): Promise<void> {
-    const updated = sessions
-      .map(({ taskId, sessionId }) => taskStore.setSessionRunState(taskId, sessionId, 'idle'))
-      .filter((task): task is BoardTask => !!task);
-    if (updated.length === 0) return;
+    const newLogsByTask = new Map<string, TaskLogItem[]>();
+    const idledTaskIds: string[] = [];
+    for (const { taskId, sessionId } of sessions) {
+      const current = taskStore.getTask(taskId);
+      const link = current ? liveTaskSessions(current).find((item) => item.sessionId === sessionId) : undefined;
+      if (current && link) {
+        const synced = await this.mergeIncomingLogs(taskId, [link], true);
+        if (synced && synced.changed.length > 0) {
+          const existing = newLogsByTask.get(taskId) || [];
+          existing.push(...synced.changed);
+          newLogsByTask.set(taskId, existing);
+        }
+      }
+      const latest = taskStore.getTask(taskId);
+      const outcome = this.sessionHasTurnReply(latest, sessionId) ? 'completed' : 'no_update';
+      const updated = taskStore.setSessionRunState(taskId, sessionId, 'idle', outcome);
+      if (updated && !idledTaskIds.includes(taskId)) idledTaskIds.push(taskId);
+    }
+    if (idledTaskIds.length === 0) return;
     await refreshCachedSessionsOffThread(sessions.map((item) => item.sessionId));
-    for (const task of updated) this.publisher.status(taskStore.getTask(task.id) || task);
+    for (const taskId of idledTaskIds) {
+      const live = taskStore.getTask(taskId);
+      if (!live) continue;
+      const changed = newLogsByTask.get(taskId);
+      if (changed && changed.length > 0) this.publisher.logBatch(taskId, changed, live);
+      this.publisher.status(live);
+    }
   }
 
   /**
@@ -103,7 +132,7 @@ export class OpenCodeSync {
   async resyncTask(
     taskId: string,
     { incremental = false }: { incremental?: boolean } = {}
-  ): Promise<{ task: BoardTask; changed: TaskLogItem[] } | null> {
+  ): Promise<{ task: BoardTask; changed: TaskLogItem[]; idled: boolean } | null> {
     const task = taskStore.getTask(taskId);
     if (!task) return null;
 
@@ -114,10 +143,10 @@ export class OpenCodeSync {
     const sessionIds = links.map((link) => link.sessionId);
     if (sessionIds.length > 0) await refreshCachedSessionsOffThread(sessionIds);
 
-    await this.reconcileLinkStates(taskId, links, sessionIds);
+    const idled = await this.reconcileLinkStates(taskId, links, sessionIds);
 
     const live = taskStore.getTask(taskId) || merged.task;
-    return { task: live, changed: merged.changed };
+    return { task: live, changed: merged.changed, idled };
   }
 
   /** Read each session's new transcript entries and fold them into the task. */
@@ -146,13 +175,14 @@ export class OpenCodeSync {
     taskId: string,
     links: TaskSessionLink[],
     sessionIds: string[]
-  ): Promise<void> {
+  ): Promise<boolean> {
     const active = sessionIds.length > 0 ? await activeRoots(sessionIds) : new Set<string>();
     const latest = taskStore.getTask(taskId);
-    if (!latest) return;
+    if (!latest) return false;
     const stoppedIds = sessionIds.filter((sessionId) => this.turns.isStopped(sessionId));
     if (stoppedIds.length > 0) taskStore.failLiveTools(taskId, stoppedIds);
 
+    let idled = false;
     for (const link of links) {
       const state = sessionRunState(latest, link);
       if (!this.isOursToJudge(taskId, link.sessionId, state)) continue;
@@ -160,12 +190,16 @@ export class OpenCodeSync {
       if (ocActive && state !== 'running') {
         taskStore.setSessionRunState(taskId, link.sessionId, 'running');
       } else if (!ocActive && state === 'running') {
-        taskStore.setSessionRunState(taskId, link.sessionId, 'idle');
+        const current = taskStore.getTask(taskId);
+        const outcome = this.sessionHasTurnReply(current, link.sessionId) ? 'completed' : 'no_update';
+        taskStore.setSessionRunState(taskId, link.sessionId, 'idle', outcome);
         // OpenCode says that session is done; a tool it left in flight is not
         // waiting on anything any more.
         taskStore.sweepStaleTools(taskId);
+        idled = true;
       }
     }
+    return idled;
   }
 
   /** Sessions OpenCode still owns — we do not have an ACP turn in flight. */
@@ -178,9 +212,9 @@ export class OpenCodeSync {
       .map((task) => task.id);
     for (const taskId of owned) {
       const result = await this.resyncTask(taskId, { incremental: true });
-      if (result && result.changed.length > 0) {
-        this.publisher.logBatch(taskId, result.changed, result.task);
-      }
+      if (!result) continue;
+      if (result.changed.length > 0) this.publisher.logBatch(taskId, result.changed, result.task);
+      if (result.idled) this.publisher.status(result.task);
     }
   }
 

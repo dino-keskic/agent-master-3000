@@ -1,3 +1,5 @@
+import path from 'path';
+import { isManagerTask } from '../../shared/manager/identity.js';
 import { TurnAttribution } from '../../shared/turns/attribution.js';
 import { ConfigOption } from './schema.js';
 
@@ -50,6 +52,10 @@ export class AcpSessionRegistry {
    * live, and dropping it is a reply that never shows up.
    */
   private readonly replaySuppressed = new Set<string>();
+  /** Resolved cwd -> non-manager taskId whose `agent-master-3000` MCP server is loaded there. */
+  private readonly boardMcpOwnerByCwd = new Map<string, string>();
+  /** Session id -> resolved cwd it was loaded/created in. */
+  private readonly sessionCwd = new Map<string, string>();
 
   private mutable(sessionId: string): SessionState {
     let state = this.sessions.get(sessionId);
@@ -221,6 +227,40 @@ export class AcpSessionRegistry {
     for (const sessionId of this.importing.get(taskId) ?? []) this.replaySuppressed.delete(sessionId);
   }
 
+  // --- per-cwd MCP tracking ---
+
+  /** Track which folder OpenCode bound this session to and who owns the shared task MCP there. */
+  noteSessionMcp(sessionId: string, taskId: string, cwd: string): void {
+    const resolved = path.resolve(cwd);
+    this.sessionCwd.set(sessionId, resolved);
+    if (!isManagerTask(taskId)) {
+      this.boardMcpOwnerByCwd.set(resolved, taskId);
+    }
+  }
+
+  boardMcpOwner(cwd: string): string | undefined {
+    return this.boardMcpOwnerByCwd.get(path.resolve(cwd));
+  }
+
+  /**
+   * True when an already-loaded non-manager task needs `session/load` to
+   * rebind `agent-master-3000` back to itself in `cwd` because another task
+   * overwrote it while idle. Skips rebinding when a different peer task in `cwd`
+   * is currently running a turn, so its live MCP pipe is never killed.
+   */
+  needsBoardMcpRebind(taskId: string, cwd: string): boolean {
+    if (isManagerTask(taskId)) return false;
+    const resolved = path.resolve(cwd);
+    const owner = this.boardMcpOwnerByCwd.get(resolved);
+    if (!owner || owner === taskId) return false;
+    for (const sessionId of this.inFlightSessions()) {
+      const peerTaskId = this.taskOf(sessionId);
+      if (!peerTaskId || peerTaskId === taskId || isManagerTask(peerTaskId)) continue;
+      if (this.sessionCwd.get(sessionId) === resolved) return false;
+    }
+    return true;
+  }
+
   // --- lifecycle ---
 
   /**
@@ -229,6 +269,7 @@ export class AcpSessionRegistry {
    */
   forgetSession(sessionId: string): void {
     const state = this.sessions.get(sessionId);
+    this.sessionCwd.delete(sessionId);
     if (!state) return;
     state.taskId = undefined;
     state.configOptions = undefined;
@@ -244,5 +285,7 @@ export class AcpSessionRegistry {
   resetBindings(): void {
     for (const sessionId of this.sessions.keys()) this.forgetSession(sessionId);
     this.primary.clear();
+    this.boardMcpOwnerByCwd.clear();
+    this.sessionCwd.clear();
   }
 }

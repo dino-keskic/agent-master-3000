@@ -73,7 +73,7 @@ export const NewTaskSheet: React.FC<NewTaskSheetProps> = ({
         </div>
       }
       styles={{
-        content: { backgroundColor: 'var(--glass-pane)', color: 'rgb(var(--c-ink))' },
+        content: { backgroundColor: 'var(--glass-pane)', color: 'rgb(var(--c-ink))', overflow: isMobile ? undefined : 'visible' },
         header: { backgroundColor: 'rgb(var(--c-surface))', borderBottom: '1px solid rgb(var(--c-line))' },
         body: { backgroundColor: 'transparent', padding: 16 }
       }}

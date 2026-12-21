@@ -159,4 +159,36 @@ test('AcpSessionRegistry', async (t) => {
     assert.strictEqual(registry.primaryOf('TASK-1'), undefined);
     assert.deepStrictEqual(registry.inFlightSessions(), []);
   });
+
+  await t.test('tracks per-cwd task MCP ownership and skips rebinding while a peer in cwd is running', () => {
+    const registry = new AcpSessionRegistry();
+    registry.bind('ses-mgr', 'MANAGER');
+    registry.bind('ses-1', 'TASK-1');
+    registry.bind('ses-2', 'TASK-2');
+
+    // Manager uses its own server name, so it never owns or requires task MCP rebinding.
+    registry.noteSessionMcp('ses-mgr', 'MANAGER', '/repo');
+    assert.strictEqual(registry.boardMcpOwner('/repo'), undefined);
+    assert.strictEqual(registry.needsBoardMcpRebind('MANAGER', '/repo'), false);
+
+    registry.noteSessionMcp('ses-1', 'TASK-1', '/repo');
+    assert.strictEqual(registry.boardMcpOwner('/repo'), 'TASK-1');
+    assert.strictEqual(registry.needsBoardMcpRebind('TASK-1', '/repo'), false);
+    assert.strictEqual(registry.needsBoardMcpRebind('TASK-2', '/repo'), true);
+
+    // Manager running in /repo does not block a task rebind, but an active sibling task does.
+    registry.markInFlight('ses-mgr');
+    registry.noteSessionMcp('ses-2', 'TASK-2', '/repo');
+    assert.strictEqual(registry.needsBoardMcpRebind('TASK-1', '/repo'), true);
+
+    registry.markInFlight('ses-2');
+    assert.strictEqual(registry.needsBoardMcpRebind('TASK-1', '/repo'), false);
+
+    registry.clearInFlight('ses-2');
+    assert.strictEqual(registry.needsBoardMcpRebind('TASK-1', '/repo'), true);
+
+    registry.resetBindings();
+    assert.strictEqual(registry.boardMcpOwner('/repo'), undefined);
+    assert.strictEqual(registry.needsBoardMcpRebind('TASK-1', '/repo'), false);
+  });
 });

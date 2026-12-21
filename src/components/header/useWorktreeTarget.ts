@@ -1,14 +1,22 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { api, GitInfo } from '../../api';
-import { WorktreeEntry } from '../../../shared/git/worktree';
+import {
+  ManualWorktreeChoice,
+  WorktreeAutoMode,
+  WorktreeEntry,
+  findMatchingWorktree,
+  resolveWorktreeSelection
+} from '../../../shared/git/worktree';
+import { TicketRef, pullRequestIn, ticketInText } from '../../../shared/task/links';
+import { usePullRequestBranch } from '../worktree/usePullRequestBranch';
 
 /**
  * Where the next task will run.
  *
  * A project folder is not necessarily one checkout: the board offers every
  * worktree of the repo, and can cut a fresh one so a task starts on its own
- * branch. Reading that list means shelling out to git, so it is read once per
- * project rather than per render.
+ * branch. When a ticket or GitHub PR is linked, it checks for a matching
+ * checkout first and otherwise selects "New worktree" by default.
  */
 
 export interface WorktreeTarget {
@@ -21,6 +29,12 @@ export interface WorktreeTarget {
   /** Cut a new worktree for the next task instead of using the chosen one. */
   createNew: boolean;
   setCreateNew: (on: boolean) => void;
+  /** How the current selection was chosen ('new', 'existing', or 'none' for manual/plain). */
+  autoMode: WorktreeAutoMode;
+  /** Existing checkout matched automatically for the linked ticket or PR, if any. */
+  matchedWorktree?: WorktreeEntry;
+  /** Resolved PR branch name when the linked item is a GitHub PR. */
+  prBranch?: string;
   /**
    * The cwd a new task should run in, cutting the worktree first when that is
    * what was asked for. Named after the task's ticket when it has one, and
@@ -29,7 +43,17 @@ export interface WorktreeTarget {
    * @param taskId the task the worktree is for, when it is already on the
    *   board — it is what the server reads the ticket off.
    */
-  resolveCwd: (text: string, taskId?: string) => Promise<{ cwd: string; worktreeName?: string }>;
+  resolveCwd: (
+    text: string,
+    taskId?: string,
+    overrides?: { forceReuseForTicket?: boolean }
+  ) => Promise<{ cwd: string; worktreeName?: string; existing?: boolean }>;
+}
+
+export interface WorktreeTargetOptions {
+  ticket?: TicketRef;
+  pullRequest?: { repo: string; number: number };
+  relatedCwds?: string[];
 }
 
 /**
@@ -40,58 +64,117 @@ export interface WorktreeTarget {
 export function useWorktreeTarget(
   projectPath: string | undefined,
   fallbackCwd: string,
-  preferredPath?: string
+  preferredPath?: string,
+  options?: WorktreeTargetOptions
 ): WorktreeTarget {
-  const [git, setGit] = useState<GitInfo | null>(null);
-  const [worktrees, setWorktrees] = useState<WorktreeEntry[]>([]);
-  const [target, setTarget] = useState('');
-  const [createNew, setCreateNew] = useState(false);
+  const [loaded, setLoaded] = useState<{
+    projectPath: string;
+    git: GitInfo;
+    worktrees: WorktreeEntry[];
+  } | null>(null);
+  const [manual, setManual] = useState<ManualWorktreeChoice | null>(null);
 
   useEffect(() => {
-    setTarget(projectPath || '');
-    setCreateNew(false);
-    if (!projectPath) {
-      setGit(null);
-      setWorktrees([]);
-      return;
-    }
+    if (!projectPath) return;
     let cancelled = false;
     Promise.all([api.gitInfo(projectPath), api.listWorktrees(projectPath)])
       .then(([info, list]) => {
-        if (cancelled) return;
-        setGit(info);
-        setWorktrees(list);
-        // The project folder may sit inside the checkout, so snap the selection
-        // onto the listed entry for its repo root — otherwise nothing matches.
-        const base = list.find(w => w.path === preferredPath) || list.find(w => w.path === info.root);
-        if (base) setTarget(base.path);
+        if (!cancelled) setLoaded({ projectPath, git: info, worktrees: list });
       })
       .catch(() => {
-        if (cancelled) return;
-        setGit({ isRepo: false });
-        setWorktrees([]);
+        if (!cancelled) setLoaded({ projectPath, git: { isRepo: false }, worktrees: [] });
       });
     return () => { cancelled = true; };
-  }, [projectPath, preferredPath]);
+  }, [projectPath]);
+
+  const git = projectPath && loaded?.projectPath === projectPath ? loaded.git : null;
+  const worktrees = useMemo(
+    () => (projectPath && loaded?.projectPath === projectPath ? loaded.worktrees : []),
+    [projectPath, loaded]
+  );
+  const checkouts = worktrees.filter((w) => !w.bare && !w.prunable);
+  const isRepo = Boolean(git?.isRepo);
+  const prBranch = usePullRequestBranch(isRepo ? options?.pullRequest : undefined);
+
+  const selection = resolveWorktreeSelection({
+    isRepo,
+    mainPath: git?.root,
+    projectPath,
+    checkouts,
+    preferredPath,
+    ticket: options?.ticket,
+    pullRequest: options?.pullRequest,
+    prBranch,
+    taskCwds: options?.relatedCwds,
+    manual
+  });
+
+  const basename = (p: string) => p.replace(/\/+$/, '').split('/').pop() || p;
+
+  const refreshWorktrees = (projectCwd: string) => {
+    api.listWorktrees(projectCwd)
+      .then((list) => {
+        if (projectPath) {
+          setLoaded((prev) =>
+            prev && prev.projectPath === projectPath
+              ? { ...prev, worktrees: list }
+              : { projectPath, git: git || { isRepo: true }, worktrees: list }
+          );
+        }
+      })
+      .catch(() => { /* keep the list we have */ });
+  };
 
   return {
     git,
-    checkouts: worktrees.filter(w => !w.bare && !w.prunable),
-    target,
-    setTarget,
-    createNew,
-    setCreateNew,
+    checkouts,
+    target: selection.target,
+    setTarget: (path: string) =>
+      setManual({ scopeKey: selection.scopeKey, createNew: false, target: path }),
+    createNew: selection.createNew,
+    setCreateNew: (on: boolean) =>
+      setManual({ scopeKey: selection.scopeKey, createNew: on, target: selection.target }),
+    autoMode: selection.autoMode,
+    matchedWorktree: selection.matchedWorktree,
+    prBranch,
 
-    async resolveCwd(text, taskId) {
+    async resolveCwd(text, taskId, overrides) {
       const projectCwd = projectPath || fallbackCwd;
-      if (!createNew || !git?.isRepo) return { cwd: target || projectCwd };
 
-      const created = await api.createWorktree(projectCwd, text, taskId);
-      setCreateNew(false);
-      setTarget(created.path);
+      if (overrides?.forceReuseForTicket && isRepo) {
+        const ticket = ticketInText(text);
+        const pr = pullRequestIn(undefined, text);
+        if (ticket || pr) {
+          const matched = findMatchingWorktree(checkouts, {
+            ticket,
+            mainPath: git?.root,
+            taskCwds: options?.relatedCwds
+          });
+          if (matched && !pr) {
+            return { cwd: matched.path, worktreeName: basename(matched.path), existing: true };
+          }
+          const created = await api.createWorktree(projectCwd, text, taskId, true);
+          setManual(null);
+          refreshWorktrees(projectCwd);
+          return { cwd: created.path, worktreeName: created.name, existing: created.existing };
+        }
+      }
+
+      if (!selection.createNew || !isRepo) {
+        const matchedExisting =
+          selection.autoMode === 'existing'
+          || (selection.matchedWorktree && selection.target === selection.matchedWorktree.path);
+        return {
+          cwd: selection.target || projectCwd,
+          ...(matchedExisting && selection.target ? { worktreeName: basename(selection.target), existing: true } : {})
+        };
+      }
+
+      const created = await api.createWorktree(projectCwd, text, taskId, selection.autoMode === 'new');
+      setManual(null);
       // Offer the fresh checkout in the picker without waiting on a project switch.
-      api.listWorktrees(projectCwd).then(setWorktrees).catch(() => { /* keep the list we have */ });
-      return { cwd: created.path, worktreeName: created.name };
+      refreshWorktrees(projectCwd);
+      return { cwd: created.path, worktreeName: created.name, existing: created.existing };
     }
   };
 }

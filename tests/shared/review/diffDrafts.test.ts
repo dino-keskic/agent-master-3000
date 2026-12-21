@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert';
-import { draftKey, firstChangedLine, lineDraft } from '../../../shared/review/diffDrafts.js';
+import { draftKey, firstChangedLine, imagePinDraft, lineDraft } from '../../../shared/review/diffDrafts.js';
 import { DiffFile, DiffHunk, DiffLine } from '../../../shared/git/diff.js';
 
 function hunk(lines: DiffLine[]): DiffHunk {
@@ -31,6 +31,14 @@ test('anchoring a review note to a diff line', async (t) => {
 
   await t.test('a note on the whole file has one anchor of its own', () => {
     assert.strictEqual(draftKey({ path: 'a.ts', side: 'file', snippet: '' }), ':a.ts:file');
+  });
+
+  await t.test('image pin drafts distinguish spots and sides', () => {
+    const a = imagePinDraft('a.png', { x: 0.25, y: 0.5, version: 'after' }, '/repo');
+    const b = imagePinDraft('a.png', { x: 0.25, y: 0.5, version: 'before' }, '/repo');
+    assert.strictEqual(a.side, 'file');
+    assert.strictEqual(draftKey(a), '/repo:a.png:file:after:0.25:0.5');
+    assert.notStrictEqual(draftKey(a), draftKey(b));
   });
 
   await t.test('the same line in two checkouts is two rows', () => {

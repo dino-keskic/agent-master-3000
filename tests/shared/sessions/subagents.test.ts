@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert';
 import {
   findSubagent,
+  isSubagentTranscriptLive,
   keepSubagentInView,
   markRunningSubagents,
   runningSubagentCount,
@@ -157,4 +158,16 @@ test('subagent usage line', async (t) => {
     assert.strictEqual(subagentUsage(node('ses-d', 'ses-root', { cost: 1, treeCost: 1.5 })).treeCost, '$1.50');
     assert.strictEqual(subagentUsage(node('ses-e', 'ses-root', { cost: 1, treeCost: 1.001 })).treeCost, undefined);
   });
+});
+
+test('isSubagentTranscriptLive tracks whether a viewed subagent needs live polling', () => {
+  const marked = markRunningSubagents(tree, new Set(['ses-nested']));
+  const byRoot = { 'ses-root': marked };
+
+  assert.strictEqual(isSubagentTranscriptLive(byRoot, 'ses-nested', true, false), true);
+  assert.strictEqual(isSubagentTranscriptLive(byRoot, 'ses-docs', true, true), false);
+  assert.strictEqual(isSubagentTranscriptLive(byRoot, 'ses-unknown', true, true), true);
+  assert.strictEqual(isSubagentTranscriptLive(byRoot, 'ses-unknown', true, false), false);
+  assert.strictEqual(isSubagentTranscriptLive(byRoot, 'ses-nested', false, true), false);
+  assert.strictEqual(isSubagentTranscriptLive(byRoot, undefined, true, true), false);
 });

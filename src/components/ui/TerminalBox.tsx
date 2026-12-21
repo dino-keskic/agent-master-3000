@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Check, Copy, RotateCcw } from 'lucide-react';
+import { copyText } from '../../app/clipboard';
 import { Button } from './Button';
 
 export interface TerminalBoxProps {
@@ -24,9 +25,11 @@ export const TerminalBox: React.FC<TerminalBoxProps> = ({
   const handleCopy = () => {
     const textToCopy = command ? (output ? `${command}\n\n${output}` : command) : output || '';
     if (!textToCopy) return;
-    void navigator.clipboard.writeText(textToCopy);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
+    void copyText(textToCopy).then((ok) => {
+      if (!ok) return;
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    });
   };
 
   return (

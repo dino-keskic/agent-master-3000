@@ -37,6 +37,10 @@ export interface TurnOptions {
   projectId?: string;
   /** Open the session and leave it waiting for the user's first prompt. */
   openOnly?: boolean;
+  /** Wrap wire prompt with hidden voice conversation style framing. */
+  voiceMode?: boolean;
+  /** Optional extra prompt context (e.g. Manager briefing) hidden alongside voice instructions. */
+  voiceContext?: string;
 }
 
 export type PendingTurn = QueuedEntry<TurnOptions>;

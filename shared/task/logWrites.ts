@@ -1,5 +1,7 @@
 import { BoardTask, TaskLogItem, TaskLogType } from '../types.js';
 import { clipText } from '../sessions/list.js';
+import { stripDcpArtifacts } from '../transcript/dcp.js';
+import { isVoiceIgnoreReply } from '../voice/voicePrompt.js';
 import { MAX_TASK_LOGS, combineLogItems, findMatchingLogIndex } from './logs.js';
 
 /**
@@ -12,6 +14,8 @@ import { MAX_TASK_LOGS, combineLogItems, findMatchingLogIndex } from './logs.js'
 
 /** Tool output and thinking: kept for a glance, and they can run to megabytes. */
 export const MAX_LOG_TEXT = 8_000;
+/** Enough for 1–2 sentences in notifications and cards while keeping snapshots compact. */
+const PREVIEW_CHARS = 320;
 /**
  * What the agent and the user said is the transcript itself, read in full —
  * a long report cut off at the old 8,000 characters looked like the agent had
@@ -60,27 +64,70 @@ export function trimTaskLogs(task: BoardTask): boolean {
   return changed;
 }
 
+function previousAgentPreview(logs: TaskLogItem[], sessionId?: string): string | undefined {
+  for (let i = logs.length - 1; i >= 0; i--) {
+    const entry = logs[i];
+    if (!entry || entry.type !== 'agent_say' || !entry.text) continue;
+    if (sessionId && entry.sessionId !== sessionId) continue;
+    if (isVoiceIgnoreReply(entry.text)) continue;
+    const clean = stripDcpArtifacts(entry.text);
+    if (!clean) continue;
+    const clipped = clipText(clean, PREVIEW_CHARS);
+    if (clipped) return clipped;
+  }
+  return undefined;
+}
+
 /**
  * The card's and the session's "last thing said" previews. `at` is when the
  * session last did something: now for a live line, the line's own time for a
- * replayed one.
+ * replayed one. When `recordTurnReply` is true, also updates `turnLastMessage`
+ * so end-of-turn notifications know this turn produced a fresh agent reply.
  */
-function updatePreviews(task: BoardTask, log: TaskLogItem, at: number): void {
-  if (log.type === 'agent_say' && log.text) {
-    task.lastMessage = clipText(log.text);
+function updatePreviews(
+  task: BoardTask,
+  log: TaskLogItem,
+  at: number,
+  recordTurnReply = true
+): void {
+  const isPrimaryScope = !log.sessionId || log.sessionId === task.sessionId || !task.sessionId;
+  const cleanAgent = log.type === 'agent_say' && log.text ? stripDcpArtifacts(log.text) : '';
+  if (log.type === 'agent_say' && log.text && (isVoiceIgnoreReply(log.text) || !cleanAgent)) {
+    if (isPrimaryScope) {
+      task.turnLastMessage = undefined;
+      task.lastMessage = previousAgentPreview(task.logs);
+    }
+    if (log.sessionId && task.sessions) {
+      const link = task.sessions.find((s) => s.sessionId === log.sessionId);
+      if (link) {
+        link.updatedAt = Math.max(link.updatedAt || 0, at);
+        link.turnLastMessage = undefined;
+        link.lastMessage = previousAgentPreview(task.logs, log.sessionId);
+      }
+    }
+    return;
   }
-  if (log.type === 'user_say' && log.text) {
-    task.lastUserMessage = clipText(log.text);
+
+  const replyClip = cleanAgent ? clipText(cleanAgent, PREVIEW_CHARS) : undefined;
+  const userClip = log.type === 'user_say' && log.text ? clipText(log.text) : undefined;
+
+  if (replyClip) {
+    task.lastMessage = replyClip;
+    if (recordTurnReply && isPrimaryScope) task.turnLastMessage = replyClip;
+  }
+  if (userClip) {
+    task.lastUserMessage = userClip;
   }
   if (!log.sessionId || !task.sessions) return;
   const link = task.sessions.find((s) => s.sessionId === log.sessionId);
   if (!link) return;
   link.updatedAt = Math.max(link.updatedAt || 0, at);
-  if (log.type === 'agent_say' && log.text) {
-    link.lastMessage = clipText(log.text);
+  if (replyClip) {
+    link.lastMessage = replyClip;
+    if (recordTurnReply) link.turnLastMessage = replyClip;
   }
-  if (log.type === 'user_say' && log.text) {
-    link.lastUserMessage = clipText(log.text);
+  if (userClip) {
+    link.lastUserMessage = userClip;
   }
 }
 
@@ -104,7 +151,7 @@ export function applyLogToTask(task: BoardTask, logItem: TaskLogItem): void {
     task.logs.splice(0, task.logs.length - MAX_TASK_LOGS);
   }
 
-  updatePreviews(task, logItem, Date.now());
+  updatePreviews(task, logItem, Date.now(), true);
   task.updatedAt = Date.now();
 }
 
@@ -116,6 +163,14 @@ export function applyLogToTask(task: BoardTask, logItem: TaskLogItem): void {
 export function mergeLogsIntoTask(task: BoardTask, incoming: TaskLogItem[]): TaskLogItem[] {
   const changed: TaskLogItem[] = [];
   const used = new Set<number>();
+  const newestAgentAtBySession = new Map<string, number>();
+  for (const existing of task.logs) {
+    if (existing.type !== 'agent_say' || !existing.text || isVoiceIgnoreReply(existing.text) || !stripDcpArtifacts(existing.text)) continue;
+    const key = existing.sessionId || '';
+    const ts = existing.timestamp || 0;
+    if (ts > (newestAgentAtBySession.get(key) ?? 0)) newestAgentAtBySession.set(key, ts);
+  }
+
   for (const logItem of incoming) {
     const clipped = clipLogItem(logItem);
     const existingIndex = findMatchingLogIndex(task.logs, clipped, used);
@@ -137,7 +192,15 @@ export function mergeLogsIntoTask(task: BoardTask, incoming: TaskLogItem[]): Tas
       used.add(task.logs.length - 1);
       changed.push(clipped);
     }
-    updatePreviews(task, clipped, clipped.timestamp || 0);
+
+    const sessionKey = clipped.sessionId || '';
+    const prevNewest = newestAgentAtBySession.get(sessionKey) ?? 0;
+    const hasReplyText = clipped.type === 'agent_say' && !!clipped.text && !!stripDcpArtifacts(clipped.text) && !isVoiceIgnoreReply(clipped.text);
+    const isFreshReply = hasReplyText && (Boolean(previous) || (clipped.timestamp || 0) > prevNewest);
+    if (hasReplyText && (clipped.timestamp || 0) > prevNewest) {
+      newestAgentAtBySession.set(sessionKey, clipped.timestamp || 0);
+    }
+    updatePreviews(task, clipped, clipped.timestamp || 0, isFreshReply);
   }
 
   if (changed.length > 0) {

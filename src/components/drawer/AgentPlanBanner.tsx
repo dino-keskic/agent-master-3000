@@ -1,12 +1,12 @@
 import React, { useState } from 'react';
 import { ChevronUp } from 'lucide-react';
-import { BoardTask, TaskLogItem } from '../../../shared/types';
+import { TaskLogItem } from '../../../shared/types';
 import { extractTodoPlan } from '../../../shared/agent/todoPlan';
 import { formatUsd } from '../../../shared/sessions/cost';
 import { TodowriteChecklist } from './TodowriteChecklist';
 
 interface AgentPlanBannerProps {
-  task: BoardTask;
+  cost?: number;
   logs?: TaskLogItem[];
   running: boolean;
 }
@@ -16,7 +16,7 @@ interface AgentPlanBannerProps {
  * written one. It reports; stopping the turn is the composer's.
  */
 export const AgentPlanBanner: React.FC<AgentPlanBannerProps> = ({
-  task,
+  cost,
   logs,
   running
 }) => {
@@ -28,7 +28,7 @@ export const AgentPlanBanner: React.FC<AgentPlanBannerProps> = ({
   const activeLabel = plan?.activeItem?.label || (running ? 'Executing turn…' : 'Plan completed');
   const stepCount = plan ? `${plan.activeStepNumber}/${plan.totalCount}` : undefined;
   const percent = plan ? plan.progressPercent : undefined;
-  const costLabel = task.cost != null ? formatUsd(task.cost) : undefined;
+  const costLabel = cost != null ? formatUsd(cost) : undefined;
 
   return (
     <div className="shrink-0 min-h-0 relative bg-run-bg border-t border-run-bd">

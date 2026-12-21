@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert';
-import { isSubagentTool, toolKind } from '../../../shared/agent/toolCall.js';
+import { isSubagentTool, normalizeToolStatus, toolKind } from '../../../shared/agent/toolCall.js';
 
 test('both OpenCode shells run commands', () => {
   assert.strictEqual(toolKind('bash'), 'execute');
@@ -22,4 +22,10 @@ test('both spellings of a handoff are subagent calls', () => {
   assert.ok(isSubagentTool('subagent'));
   assert.ok(!isSubagentTool('execute'));
   assert.ok(!isSubagentTool(undefined));
+});
+
+test('OpenCode 2 streaming tool status normalizes to in_progress', () => {
+  assert.strictEqual(normalizeToolStatus('streaming'), 'in_progress');
+  assert.strictEqual(normalizeToolStatus('running'), 'in_progress');
+  assert.strictEqual(normalizeToolStatus('error'), 'failed');
 });

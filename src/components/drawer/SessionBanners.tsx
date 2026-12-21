@@ -1,7 +1,7 @@
 import React from 'react';
 import { Group } from '@mantine/core';
 import { CornerDownLeft, GitFork, History, Users } from 'lucide-react';
-import { ViewedSession, shouldShowReturnBanner } from '../../../shared/task/viewedSession';
+import { ViewedSession, shortSessionLabel, shouldShowReturnBanner } from '../../../shared/task/viewedSession';
 import { subagentLabel } from '../../../shared/sessions/subagents';
 import { SessionStateDot } from '../session/SessionStateDot';
 import { Button, Chip, Type } from '../ui';
@@ -20,7 +20,7 @@ interface SessionBannersProps {
  * this task is still working, since that transcript is elsewhere.
  */
 export const SessionBanners: React.FC<SessionBannersProps> = ({ view, primarySessionId, onSelectSession }) => {
-  const { caller, isSubagentView, otherBusyCount, runState, subagent, viewed } = view;
+  const { caller, isSubagentView, otherAwaiting, otherBusyCount, runState, subagent, viewed } = view;
 
   if (isSubagentView) {
     const backId = caller?.sessionId || subagent?.parentId || primarySessionId;
@@ -83,6 +83,27 @@ export const SessionBanners: React.FC<SessionBannersProps> = ({ view, primarySes
           disabled={!primarySessionId}
         >
           Back to current session
+        </Button>
+      </Group>
+    );
+  }
+
+  if (otherAwaiting) {
+    return (
+      <Group justify="space-between" px="sm" py={6} gap={6} className="bg-wait-bg border-b border-wait-bd" wrap="nowrap">
+        <Group gap={6} wrap="nowrap" className="min-w-0">
+          <SessionStateDot state="awaiting_input" />
+          <Type role="copy" as="span" tone="wait" className="truncate">
+            Another session ({shortSessionLabel(otherAwaiting.title)}) is waiting for you
+          </Type>
+        </Group>
+        <Button
+          size="xs"
+          variant="ghost"
+          className="shrink-0"
+          onClick={() => onSelectSession(otherAwaiting.sessionId)}
+        >
+          Switch
         </Button>
       </Group>
     );

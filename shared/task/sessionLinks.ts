@@ -6,7 +6,8 @@ import {
   SessionStageEntry,
   TaskRunState,
   TaskSessionKind,
-  TaskSessionLink
+  TaskSessionLink,
+  TurnOutcome
 } from '../types.js';
 import { aggregateRunState, sessionChoiceOf, sessionRunSettings } from './sessions.js';
 
@@ -49,6 +50,8 @@ export function ensureSessionLink(task: BoardTask, sessionId: string): TaskSessi
           tokenCount: task.tokenCount,
           lastUserMessage: task.lastUserMessage,
           lastMessage: task.lastMessage,
+          turnLastMessage: task.turnLastMessage,
+          lastTurnOutcome: task.lastTurnOutcome,
           runState: task.runState
         }
       : {})
@@ -150,43 +153,65 @@ export function upsertSessionLink(task: BoardTask, link: TaskSessionLink): void 
   task.updatedAt = Date.now();
 }
 
-/** Records what one session is doing. False when it was already doing that. */
-export function setLinkRunState(task: BoardTask, sessionId: string, runState: TaskRunState): boolean {
+/** Records what one session is doing. False when nothing changed. */
+export function setLinkRunState(
+  task: BoardTask,
+  sessionId: string,
+  runState: TaskRunState,
+  outcome?: TurnOutcome
+): boolean {
   const link = ensureSessionLink(task, sessionId);
   const previousState = link.runState;
+  const isPrimary = sessionId === task.sessionId;
   if (previousState === runState) {
+    if (runState === 'idle' && outcome && link.lastTurnOutcome !== outcome) {
+      link.lastTurnOutcome = outcome;
+      if (isPrimary) task.lastTurnOutcome = outcome;
+      recomputeRunState(task);
+      return true;
+    }
     recomputeRunState(task);
     return false;
   }
   const now = Date.now();
+  const inheritingRunning = !previousState && isPrimary && task.runState === 'running';
   link.runState = runState;
   link.updatedAt = now;
   if (runState === 'running') {
     const inheritedStart =
-      !previousState &&
-      sessionId === task.sessionId &&
-      task.runState === 'running' &&
-      task.lastPromptStartedAt
+      inheritingRunning && task.lastPromptStartedAt
         ? task.lastPromptStartedAt
         : now;
     link.error = undefined;
+    link.lastTurnOutcome = undefined;
+    if (isPrimary) task.lastTurnOutcome = undefined;
+    if (previousState !== 'awaiting_input' && !inheritingRunning) {
+      link.turnLastMessage = undefined;
+      if (isPrimary) task.turnLastMessage = undefined;
+    } else if (inheritingRunning && !link.turnLastMessage && task.turnLastMessage) {
+      link.turnLastMessage = task.turnLastMessage;
+    }
     link.activeTurnStartedAt = inheritedStart;
     if (previousState !== 'awaiting_input') {
       link.lastPromptStartedAt = inheritedStart;
       link.lastTurnDurationMs = undefined;
     }
-  } else if (previousState === 'running') {
-    if (link.activeTurnStartedAt && now > link.activeTurnStartedAt) {
-      link.durationMs = (link.durationMs || 0) + (now - link.activeTurnStartedAt);
-    }
-    link.activeTurnStartedAt = undefined;
-    if (link.lastPromptStartedAt && now > link.lastPromptStartedAt) {
-      link.lastTurnDurationMs = now - link.lastPromptStartedAt;
+  } else if (runState === 'idle') {
+    link.lastTurnOutcome = outcome;
+    if (isPrimary) task.lastTurnOutcome = outcome;
+    if (previousState === 'running') {
+      if (link.activeTurnStartedAt && now > link.activeTurnStartedAt) {
+        link.durationMs = (link.durationMs || 0) + (now - link.activeTurnStartedAt);
+      }
+      link.activeTurnStartedAt = undefined;
+      if (link.lastPromptStartedAt && now > link.lastPromptStartedAt) {
+        link.lastTurnDurationMs = now - link.lastPromptStartedAt;
+      }
     }
   }
   if (runState !== 'awaiting_input') link.pendingRequest = undefined;
   recomputeRunState(task);
-  if (sessionId === task.sessionId) {
+  if (isPrimary) {
     task.activeTurnStartedAt = link.activeTurnStartedAt;
     task.lastPromptStartedAt = link.lastPromptStartedAt;
     task.lastTurnDurationMs = link.lastTurnDurationMs;

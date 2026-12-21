@@ -38,6 +38,17 @@ function renderTask(task: TaskDigest, now: number): string {
   const lines = [`- ${task.id} "${task.title}" (${facts.join(', ')})`];
   if (task.blockedOn) lines.push(`  blocked on: ${task.blockedOn}`);
   if (task.options?.length) lines.push(`  options: ${task.options.join(' | ')}`);
+  if (task.question?.fields.length) {
+    const fieldLines = task.question.fields.map((field) => {
+      const req = field.required ? 'required' : 'optional';
+      const label = field.title || field.description ? ` — ${field.title || field.description}` : '';
+      const opts = field.options?.length
+        ? ` [${field.options.map((o) => (o.label === o.value ? o.value : `${o.label}=${o.value}`)).join(', ')}]`
+        : '';
+      return `${field.name} (${field.type}, ${req})${label}${opts}`;
+    });
+    lines.push(`  question fields: ${fieldLines.join('; ')}`);
+  }
   if (task.error) lines.push(`  error: ${task.error}`);
   if (task.lastUser) lines.push(`  last asked: ${task.lastUser}`);
   if (task.lastAgent) lines.push(`  last reply: ${task.lastAgent}`);

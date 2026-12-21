@@ -1,4 +1,5 @@
 import { normalizeFolder, projectOwning } from '../board/projectPaths.js';
+import { isWorktreeOfRepo, worktreeNameFromPath } from '../git/worktree.js';
 import { liveTaskSessions, sessionCwd } from './sessions.js';
 import { BoardTask, ProjectFolder } from '../types.js';
 
@@ -24,7 +25,7 @@ export interface TaskWorkspace {
   label: string;
   projectId?: string;
   projectName?: string;
-  /** True when the folder is a sibling `<root>.worktrees/` checkout. */
+  /** True when the folder is a worktree checkout rather than the main repo root. */
   isWorktree: boolean;
   /** True for the folder the task itself runs in. */
   isTaskFolder: boolean;
@@ -49,7 +50,7 @@ function describe(
     label: folderLabel(cwd),
     projectId: project?.id,
     projectName: project?.name,
-    isWorktree: !!root && cwd.startsWith(`${root}.worktrees/`),
+    isWorktree: Boolean(worktreeNameFromPath(cwd, root)) || (!!root && isWorktreeOfRepo(cwd, root)),
     isTaskFolder,
     sessionIds: []
   };

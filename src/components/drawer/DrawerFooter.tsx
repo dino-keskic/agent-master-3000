@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Paper, Stack, Tooltip } from '@mantine/core';
-import { GitFork, Play, Shrink, X } from 'lucide-react';
+import { AlertTriangle, GitFork, Play, Shrink, X } from 'lucide-react';
 import { OpenCodeAgent, OpenCodeModel } from '../../../shared/sessions/types';
 import { BoardColumn, BoardTask } from '../../../shared/types';
 import { PendingPrompt } from '../../../shared/turns/pendingPrompts';
@@ -12,7 +12,7 @@ import { queuedForSession } from '../../../shared/turns/queue';
 import { sessionRunSettings, settingsTargetFor } from '../../../shared/task/sessions';
 import { ForkAnchor } from '../../../shared/transcript/forkPoint';
 import { Composer } from '../composer/Composer';
-import { Button } from '../ui';
+import { Banner, Button } from '../ui';
 import { QueuedTurns } from './QueuedTurns';
 import { DrawerActions } from './drawerActions';
 
@@ -35,6 +35,7 @@ interface DrawerFooterProps {
   models: OpenCodeModel[];
   agents: OpenCodeAgent[];
   folderGone: boolean;
+  onMoveFolder?: () => void;
   isCompacting: boolean;
   promptText: string;
   onPromptChange: (text: string) => void;
@@ -47,8 +48,9 @@ interface DrawerFooterProps {
 }
 
 /** Why the Compact button is unavailable, or what it does when it is. */
-function compactHint(isSubagentView: boolean, hasSession: boolean, busy: boolean): string {
+function compactHint(isSubagentView: boolean, hasSession: boolean, busy: boolean, folderGone: boolean): string {
   if (isSubagentView) return 'Subagent transcripts cannot be compacted';
+  if (folderGone) return 'Folder no longer exists — move to another folder first';
   if (!hasSession) return 'This task has not started a session yet';
   if (busy) return "Wait for this session's turn to finish";
   return 'Summarize the conversation so far to free up context';
@@ -65,6 +67,7 @@ export const DrawerFooter: React.FC<DrawerFooterProps> = ({
   models,
   agents,
   folderGone,
+  onMoveFolder,
   isCompacting,
   promptText,
   onPromptChange,
@@ -102,11 +105,11 @@ export const DrawerFooter: React.FC<DrawerFooterProps> = ({
   const extraActions = !conversationOnly && !view.isSubagentView ? (
     <>
       {!forkAnchor && (
-        <Tooltip label={compactHint(view.isSubagentView, hasSession, view.busy)} withArrow>
+        <Tooltip label={compactHint(view.isSubagentView, hasSession, view.busy, folderGone)} withArrow>
           <Button
             size="xs"
             variant="ghost"
-            disabled={!hasSession || view.busy}
+            disabled={!hasSession || view.busy || folderGone}
             loading={isCompacting}
             aria-label="Compact conversation"
             leftSection={<Shrink className="w-3 h-3" />}
@@ -184,6 +187,30 @@ export const DrawerFooter: React.FC<DrawerFooterProps> = ({
           <p className="m-0 text-[12px] leading-[1.45] text-ink-3">
             Subagent transcripts are read-only. Go back to the parent session to send a follow-up.
           </p>
+        )}
+
+        {folderGone && !view.isSubagentView && (
+          <Banner
+            tone="err"
+            icon={<AlertTriangle className="w-3.5 h-3.5" />}
+            className="!px-2.5 !py-1.5 !rounded-lg"
+            actions={
+              !conversationOnly && onMoveFolder ? (
+                <Button size="xs" variant="secondary" onClick={onMoveFolder}>
+                  Move folder
+                </Button>
+              ) : undefined
+            }
+          >
+            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 min-w-0">
+              <span>Folder no longer exists</span>
+              {viewedCwd && (
+                <code className="font-mono text-[11px] text-err-fg truncate max-w-full" title={viewedCwd}>
+                  {viewedCwd}
+                </code>
+              )}
+            </div>
+          </Banner>
         )}
 
         <Composer

@@ -26,6 +26,8 @@ export interface DrawerActionContext {
   onClearComposer: () => void;
   onClearForkAnchor?: () => void;
   setCompacting: (value: boolean) => void;
+  /** Fold a server snapshot into board state immediately. */
+  onApplyTask?: (task: BoardTask) => void;
   /** Resolves false when the server refused the prompt. */
   onSendPrompt: (taskId: string, prompt: string, images?: PromptImage[]) => Promise<boolean>;
   /** The session on screen is mid-turn, so a prompt sent now is queued. */
@@ -123,7 +125,10 @@ export function drawerActions(ctx: DrawerActionContext): DrawerActions {
         // The fork appearing in the list and on screen says it started. A
         // blank one is linked a moment after this answer, as the task's main
         // session, and the drawer follows it there on its own.
-        if (isFork) ctx.onViewSession(updated.activeSessionId);
+        if (isFork) {
+          ctx.onApplyTask?.(updated);
+          ctx.onViewSession(updated.activeSessionId);
+        }
       } catch (e) {
         if (!isFork) ctx.onCancelBlank();
         reportError(isFork ? 'Could not fork this session' : 'Could not start a new session', e);
@@ -146,6 +151,7 @@ export function drawerActions(ctx: DrawerActionContext): DrawerActions {
         });
         ctx.onClearComposer();
         ctx.onClearForkAnchor?.();
+        ctx.onApplyTask?.(updated);
         ctx.onViewSession(updated.activeSessionId);
       } catch (e) {
         reportError('Could not fork from this message', e);

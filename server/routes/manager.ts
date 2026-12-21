@@ -2,10 +2,22 @@ import { Express, Request, Response } from 'express';
 import { MANAGER_BRIEFING } from '../../shared/manager/briefing.js';
 import { boardDigest, taskDetail } from '../../shared/manager/digest.js';
 import { MANAGER_TASK_ID, MANAGER_TITLE } from '../../shared/manager/identity.js';
+import { buildBoardOptions } from '../../shared/manager/options.js';
 import { isArchived } from '../../shared/task/archive.js';
-import { IdParams } from '../http/app.js';
+import { buildVoiceScreenContext } from '../../shared/voice/voicePrompt.js';
+import { listWorktrees } from '../git/worktree.js';
+import { IdParams, route } from '../http/app.js';
 import { taskStore } from '../board/taskStore.js';
 import { RouteContext } from './context.js';
+
+function voiceScreenContextFrom(body: Record<string, unknown> | undefined): string {
+  const focusedTaskId = typeof body?.focusedTaskId === 'string' ? body.focusedTaskId : undefined;
+  const openTaskIds = Array.isArray(body?.openTaskIds)
+    ? body.openTaskIds.filter((id): id is string => typeof id === 'string')
+    : [];
+  const settings = taskStore.getSettings();
+  return buildVoiceScreenContext(taskStore.listLiveTasks(), settings.columns, focusedTaskId, openTaskIds);
+}
 
 /**
  * The manager: the one task that talks about all the others.
@@ -16,22 +28,55 @@ import { RouteContext } from './context.js';
  * `shared/manager/digest.ts`.
  */
 export function registerManagerRoutes(app: Express, { publisher, orchestrator }: RouteContext): void {
-  app.post('/api/manager', (_req: Request, res: Response) => {
+  app.post('/api/manager', (req: Request, res: Response) => {
+    const body = req.body as Record<string, unknown> | undefined;
+    const prompt = typeof body?.prompt === 'string' ? body.prompt.trim() : '';
+    const voiceMode = body?.voice === true;
+    const screenContext = voiceMode ? voiceScreenContextFrom(body) : undefined;
+
     const existing = taskStore.getTask(MANAGER_TASK_ID);
     if (existing) {
       // Archived from its drawer, most likely; there is only ever one manager.
       const task = isArchived(existing) ? taskStore.restoreTask(MANAGER_TASK_ID) || existing : existing;
-      return res.json(publisher.updated(task));
+      if (prompt) {
+        void orchestrator.start(task.id, prompt, { voiceMode, voiceContext: screenContext });
+      }
+      return res.json(publisher.updated(taskStore.getTask(task.id) || task));
     }
 
-    const task = taskStore.createTask({ id: MANAGER_TASK_ID, title: MANAGER_TITLE, prompt: MANAGER_BRIEFING });
-    void orchestrator.start(task.id, MANAGER_BRIEFING, {});
+    if (voiceMode && prompt) {
+      const task = taskStore.createTask({ id: MANAGER_TASK_ID, title: MANAGER_TITLE, prompt: MANAGER_BRIEFING });
+      const voiceContext = [MANAGER_BRIEFING, screenContext].filter(Boolean).join('\n\n');
+      void orchestrator.start(task.id, prompt, { voiceMode: true, voiceContext });
+      return res.status(201).json(publisher.updated(taskStore.getTask(task.id) || task));
+    }
+
+    const initialPrompt = prompt
+      ? `${MANAGER_BRIEFING}\n\nThe user just spoke to you: "${prompt}"\nAnswer their request directly and concisely.`
+      : MANAGER_BRIEFING;
+    const task = taskStore.createTask({ id: MANAGER_TASK_ID, title: MANAGER_TITLE, prompt: initialPrompt });
+    void orchestrator.start(task.id, initialPrompt, { voiceMode, voiceContext: screenContext });
     res.status(201).json(publisher.updated(taskStore.getTask(task.id) || task));
   });
 
   app.get('/api/manager/overview', (_req: Request, res: Response) => {
     res.json(boardDigest(taskStore.listLiveTasks(), taskStore.getSettings().columns, Date.now()));
   });
+
+  app.get('/api/manager/options', route(async (_req: Request, res: Response) => {
+    const settings = taskStore.getSettings();
+    const checkouts = new Map<string, { path: string; branch?: string }[]>();
+    await Promise.all(
+      settings.projects.map(async (project) => {
+        const worktrees = await listWorktrees(project.path).catch(() => []);
+        const entries = worktrees
+          .filter((entry) => !entry.bare && !entry.prunable)
+          .map((entry) => ({ path: entry.path, branch: entry.branch }));
+        if (entries.length > 0) checkouts.set(project.id, entries);
+      })
+    );
+    res.json(buildBoardOptions(settings, checkouts));
+  }));
 
   app.get('/api/manager/tasks/:id', (req: Request<IdParams>, res: Response) => {
     const task = taskStore.getTask(req.params.id);

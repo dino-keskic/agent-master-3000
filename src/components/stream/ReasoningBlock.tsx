@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useState } from 'react';
 import { Collapse, UnstyledButton, Group } from '@mantine/core';
 import { Brain, ChevronRight, Loader2 } from 'lucide-react';
 import { Markdown } from './Markdown';
@@ -8,6 +8,8 @@ interface ReasoningBlockProps {
   text: string;
   /** True while thought chunks are still arriving for this block. */
   isStreaming: boolean;
+  /** True while this thought belongs to an active in-flight turn. */
+  active?: boolean;
   durationMs?: number;
 }
 
@@ -26,37 +28,29 @@ function preview(text: string, max = 90): string {
 }
 
 /**
- * Collapsible reasoning panel. Opens itself while the model is thinking and
- * collapses once the thought completes, unless the user has taken manual
- * control of it.
+ * Collapsible reasoning panel. Opens itself while the model is thinking or the
+ * thought is active in the current turn, and collapses once settled, unless the
+ * user has taken manual control of it.
  */
-export const ReasoningBlock: React.FC<ReasoningBlockProps> = ({ text, isStreaming, durationMs }) => {
-  const [open, setOpen] = useState(isStreaming);
-  const userControlled = useRef(false);
-  const wasStreaming = useRef(isStreaming);
-
-  useEffect(() => {
-    if (userControlled.current) return;
-    if (isStreaming && !wasStreaming.current) {
-      setOpen(true);
-    } else if (!isStreaming && wasStreaming.current) {
-      setOpen(false);
-    }
-    wasStreaming.current = isStreaming;
-  }, [isStreaming]);
+export const ReasoningBlock: React.FC<ReasoningBlockProps> = ({ text, isStreaming, active = false, durationMs }) => {
+  const shouldAutoOpen = isStreaming || active;
+  const [manualOpen, setManualOpen] = useState<boolean | null>(null);
+  const open = manualOpen ?? shouldAutoOpen;
 
   const seconds = durationMs && durationMs >= 1000 ? Math.round(durationMs / 1000) : null;
-  const label = isStreaming ? 'Thinking…' : seconds ? `Thought for ${seconds}s` : 'Thought process';
+  const label = isStreaming
+    ? 'Thinking…'
+    : active
+      ? (seconds ? `Thinking · ${seconds}s` : 'Current thought')
+      : (seconds ? `Thought for ${seconds}s` : 'Thought process');
+  const border = isStreaming ? 'run' : active ? 'accent' : 'default';
 
-  // Reasoning stays neutral. It is the most common block in a long transcript,
-  // and a colour of its own would tint the whole log.
+  // Reasoning stays neutral once settled. It is the most common block in a
+  // long transcript, and a permanent colour would tint the whole log.
   return (
-    <Surface level="s1" border="default" radius="md" className="overflow-hidden">
+    <Surface level="s1" border={border} radius="md" className="overflow-hidden">
       <UnstyledButton
-        onClick={() => {
-          userControlled.current = true;
-          setOpen((o) => !o);
-        }}
+        onClick={() => setManualOpen(!open)}
         className="w-full px-2.5 py-[7px] tool-name hover:bg-surface-2 transition-colors"
       >
         <Group gap={8} wrap="nowrap">
@@ -64,6 +58,9 @@ export const ReasoningBlock: React.FC<ReasoningBlockProps> = ({ text, isStreamin
           {isStreaming
             ? <Loader2 className="w-3.5 h-3.5 text-ink-3 shrink-0 animate-spin" />
             : <Brain className="w-3.5 h-3.5 text-ink-3 shrink-0" />}
+          {!isStreaming && active && (
+            <span className="w-1.5 h-1.5 rounded-full bg-run animate-pulse shrink-0" />
+          )}
           <span className="text-[12.5px] font-medium text-ink-2 shrink-0 whitespace-nowrap">{label}</span>
           {!open && (
             <span className="text-[12.5px] text-ink-4 truncate min-w-0">

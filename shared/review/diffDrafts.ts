@@ -1,5 +1,5 @@
 import { DiffFile, DiffLine } from '../git/diff.js';
-import { ChangelogComment } from '../types.js';
+import { ChangelogComment, ImageCommentPin } from '../types.js';
 
 /**
  * Where a review note is being written.
@@ -17,6 +17,7 @@ export interface DraftTarget {
   newLine?: number;
   oldLine?: number;
   side: ChangelogComment['side'];
+  imagePin?: ImageCommentPin;
   snippet: string;
 }
 
@@ -28,7 +29,12 @@ export function draftKey(target: DraftTarget): string {
   // The folder leads: the same path in two checkouts is two rows, and a click
   // on one of them must not open the draft box on both.
   const file = `${target.cwd || ''}:${target.path}`;
-  if (target.side === 'file') return `${file}:file`;
+  if (target.side === 'file') {
+    if (target.imagePin) {
+      return `${file}:file:${target.imagePin.version}:${target.imagePin.x}:${target.imagePin.y}`;
+    }
+    return `${file}:file`;
+  }
   return `${file}:${target.newLine ?? ''}:${target.oldLine ?? ''}:${target.side}`;
 }
 
@@ -42,6 +48,17 @@ export function lineDraft(path: string, line: DiffLine, cwd?: string): DraftTarg
     oldLine: line.oldLine,
     side: line.kind === 'add' || line.kind === 'del' || line.kind === 'ctx' ? line.kind : 'ctx',
     snippet: `${marker}${line.text}`
+  };
+}
+
+/** The draft a click on an image opens, anchored to those normalized coordinates. */
+export function imagePinDraft(path: string, pin: ImageCommentPin, cwd?: string): DraftTarget {
+  return {
+    path,
+    cwd,
+    side: 'file',
+    imagePin: pin,
+    snippet: ''
   };
 }
 

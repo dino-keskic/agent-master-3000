@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Loader, Popover, Tooltip } from '@mantine/core';
 import { Check, Copy, Globe, Moon, Smartphone, Wifi } from 'lucide-react';
 import { api } from '../../api';
+import { copyText } from '../../app/clipboard';
 import {
   buildRemoteAccessTargets,
   defaultRemoteAccessMode,
@@ -127,14 +128,12 @@ export const RemoteAccessPopover: React.FC<RemoteAccessPopoverProps> = ({ taskId
 
   const handleCopy = () => {
     if (!shareUrl) return;
-    void navigator.clipboard
-      .writeText(shareUrl)
-      .then(() => {
-        setCopied(true);
-        if (copyTimer.current !== null) window.clearTimeout(copyTimer.current);
-        copyTimer.current = window.setTimeout(() => setCopied(false), 1800);
-      })
-      .catch(() => {});
+    void copyText(shareUrl).then((ok) => {
+      if (!ok) return;
+      setCopied(true);
+      if (copyTimer.current !== null) window.clearTimeout(copyTimer.current);
+      copyTimer.current = window.setTimeout(() => setCopied(false), 1800);
+    });
   };
 
   const enabled = !!status?.enabled;

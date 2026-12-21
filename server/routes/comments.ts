@@ -1,4 +1,5 @@
 import { Express, Request, Response } from 'express';
+import { normalizeImagePin } from '../../shared/git/imageDiff.js';
 import { normalizeChangelogResponses } from '../../shared/review/agentResponses.js';
 import { ChangelogAuthor } from '../../shared/types.js';
 import { CommentParams, IdParams } from '../http/app.js';
@@ -27,13 +28,19 @@ export function registerCommentRoutes(app: Express, { publisher }: RouteContext)
       newLine?: number;
       oldLine?: number;
       side?: 'add' | 'del' | 'ctx' | 'file';
+      imagePin?: unknown;
       snippet?: string;
       body?: string;
     };
     if (!body.path?.trim() || !body.body?.trim()) {
       return res.status(400).json({ error: 'path and body are required' });
     }
-    const side = body.side === 'del' || body.side === 'ctx' || body.side === 'file' ? body.side : 'add';
+    const imagePin = normalizeImagePin(body.imagePin);
+    const side = imagePin
+      ? 'file'
+      : body.side === 'del' || body.side === 'ctx' || body.side === 'file'
+        ? body.side
+        : 'add';
     const updated = taskStore.addChangelogComment(req.params.id, {
       path: body.path,
       // Which folder the file is in — a task can be working in several.
@@ -41,6 +48,7 @@ export function registerCommentRoutes(app: Express, { publisher }: RouteContext)
       newLine: typeof body.newLine === 'number' ? body.newLine : undefined,
       oldLine: typeof body.oldLine === 'number' ? body.oldLine : undefined,
       side,
+      imagePin,
       snippet: typeof body.snippet === 'string' ? body.snippet : undefined,
       body: body.body
     });

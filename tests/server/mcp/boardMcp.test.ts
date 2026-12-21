@@ -66,7 +66,7 @@ function comment(id: string, body: string): FakeComment {
   };
 }
 
-test('boardMcpServer points OpenCode at this task over stdio', () => {
+test('boardMcpServer points OpenCode at this task over stdio and isolates manager', () => {
   const server = boardMcpServer('TASK-155');
   assert.strictEqual(server.name, 'agent-master-3000');
   assert.ok(server.args.some((arg) => arg.endsWith('boardMcp.ts')));
@@ -74,6 +74,10 @@ test('boardMcpServer points OpenCode at this task over stdio', () => {
   assert.strictEqual(env.AGENT_MASTER_MCP, '1');
   assert.strictEqual(env.AGENT_MASTER_TASK_ID, 'TASK-155');
   assert.match(env.AGENT_MASTER_URL || '', /^http:\/\//);
+
+  const mgrServer = boardMcpServer('MANAGER');
+  assert.strictEqual(mgrServer.name, 'agent-master-3000-manager');
+  assert.notStrictEqual(mgrServer.name, server.name);
 });
 
 test('the built app points OpenCode at the bundled MCP entry, not at tsx', () => {
@@ -90,7 +94,7 @@ test('inside the desktop app the MCP entry runs on Electron as plain Node', () =
   assert.strictEqual(env(false).ELECTRON_RUN_AS_NODE, undefined);
 });
 
-test('the advertised tools are the comment ones, the link ones and the workspace ones', () => {
+test('the advertised tools are the comment ones, the link ones, and the workspace ones', () => {
   assert.deepStrictEqual(
     BOARD_MCP_TOOLS.map((tool) => tool.name),
     [

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, EditorOption } from '../../api';
+import { isSubagentTranscriptLive } from '../../../shared/sessions/subagents';
 import { SubagentSession } from '../../../shared/sessions/types';
 import { TaskLogItem } from '../../../shared/types';
 
@@ -28,6 +29,8 @@ export interface DrawerData {
  * opens the one it points at and finds a finished transcript.
  */
 const SUBAGENT_POLL_MS = 5_000;
+/** Faster cadence while actively reading a live subagent transcript. */
+const SUBAGENT_HISTORY_POLL_MS = 2_500;
 
 /**
  * Editors are a fixed server-side table, and a split view mounts one drawer per
@@ -46,7 +49,9 @@ export function useDrawerData(
   taskId: string | undefined,
   subagentCount: number | undefined,
   sessionId: string | undefined,
-  running?: boolean
+  running?: boolean,
+  viewedBusy?: boolean,
+  isSubagentView?: boolean
 ): DrawerData {
   const [editors, setEditors] = useState<EditorOption[]>([]);
   const [subagents, setSubagents] = useState<Record<string, SubagentSession[]>>({});
@@ -114,10 +119,10 @@ export function useDrawerData(
 
   /**
    * OpenCode's own messages carry the model/agent/thinking that actually ran.
-   * Fetch once per session — not on every runState change, which rebuilt the
-   * transcript and made the last message flash.
+   * Fetch once per session (and once again when a busy turn settles) — not on
+   * every intermediate delta, which rebuilt the transcript and made it flash.
    */
-  useEffect(() => {
+  const fetchHistory = useCallback(() => {
     if (!taskId || !sessionId) return;
     let cancelled = false;
     api.getSessionHistory(taskId, sessionId)
@@ -131,6 +136,40 @@ export function useDrawerData(
       cancelled = true;
     };
   }, [taskId, sessionId]);
+
+  useEffect(() => fetchHistory(), [fetchHistory]);
+
+  const subagentLive = isSubagentTranscriptLive(
+    subagents,
+    sessionId,
+    Boolean(isSubagentView),
+    Boolean(running)
+  );
+
+  useEffect(() => {
+    if (!subagentLive) return;
+    let cancelLatest: (() => void) | undefined;
+    const timer = setInterval(() => {
+      cancelLatest?.();
+      cancelLatest = fetchHistory();
+    }, SUBAGENT_HISTORY_POLL_MS);
+    return () => {
+      clearInterval(timer);
+      cancelLatest?.();
+    };
+  }, [subagentLive, fetchHistory]);
+
+  const prevBusyRef = useRef<{ key: string; busy: boolean }>({ key: '', busy: false });
+  useEffect(() => {
+    const key = `${taskId || ''}:${sessionId || ''}`;
+    const was = prevBusyRef.current;
+    const busy = Boolean(viewedBusy || subagentLive);
+    prevBusyRef.current = { key, busy };
+    if (was.key === key && was.busy && !busy) {
+      return fetchHistory();
+    }
+    return undefined;
+  }, [taskId, sessionId, viewedBusy, subagentLive, fetchHistory]);
 
   return {
     editors,

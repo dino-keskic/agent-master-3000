@@ -6,6 +6,7 @@ import {
   buildNotification,
   coalesceNotifications,
   detectNotificationEvents,
+  notificationSummaryText,
   notifyableRequests
 } from '../../../shared/notifications/notifications.js';
 import { notificationTag } from '../../../shared/notifications/tags.js';
@@ -213,6 +214,25 @@ test('detectNotificationEvents', async (t) => {
   });
 });
 
+test('notificationSummaryText cleans markdown and ignores voice sentinel', () => {
+  assert.strictEqual(
+    notificationSummaryText('**Fixed** [auth.ts](file:///repo/auth.ts) using `jwt.verify`'),
+    'Fixed auth.ts using jwt.verify'
+  );
+  assert.strictEqual(notificationSummaryText('[[AM3000_NO_REPLY]]'), undefined);
+
+  const note = buildNotification({
+    event: 'turn_complete',
+    taskId: 'TASK-12',
+    taskTitle: 'Refactor auth',
+    projectName: 'api-core',
+    sessionId: 'ses_1',
+    detail: 'Added **JWT leeway** in `auth.ts`; all 18 tests pass.'
+  });
+  assert.strictEqual(note.title, 'TASK-12 finished its turn');
+  assert.strictEqual(note.body, 'Refactor auth · api-core\nAdded JWT leeway in auth.ts; all 18 tests pass.');
+});
+
 test('notifyableRequests keeps only what the user asked to hear about', () => {
   const requests = [
     { event: 'turn_complete' as const, taskId: 'TASK-1', taskTitle: 'A' },
@@ -220,6 +240,71 @@ test('notifyableRequests keeps only what the user asked to hear about', () => {
   ];
   assert.strictEqual(notifyableRequests(requests, { enabled: true, error: false }, false).length, 1);
   assert.strictEqual(notifyableRequests(requests, { enabled: true }, true).length, 0);
+  assert.deepStrictEqual(
+    notifyableRequests(requests, { enabled: true }, false, [], ['TASK-1']).map((r) => r.taskId),
+    ['TASK-2']
+  );
+});
+
+test('detectNotificationEvents suppresses stopped, opened, no_update, and silent sentinel completions', () => {
+  for (const outcome of ['stopped', 'opened', 'no_update'] as const) {
+    const previous = task({
+      sessionId: 'ses_main',
+      runState: 'running',
+      sessions: [link({ sessionId: 'ses_main', runState: 'running' })]
+    });
+    const next = task({
+      sessionId: 'ses_main',
+      runState: 'idle',
+      lastMessage: 'Stale reply from earlier turn',
+      lastTurnOutcome: outcome,
+      sessions: [link({ sessionId: 'ses_main', runState: 'idle', lastMessage: 'Stale reply', lastTurnOutcome: outcome })]
+    });
+    assert.deepStrictEqual(detectNotificationEvents(previous, next), []);
+  }
+
+  const prevVoice = task({
+    sessionId: 'ses_main',
+    runState: 'running',
+    sessions: [link({ sessionId: 'ses_main', runState: 'running' })]
+  });
+  const silentVoice = task({
+    sessionId: 'ses_main',
+    runState: 'idle',
+    lastTurnOutcome: 'completed',
+    turnLastMessage: '[[AM3000_NO_REPLY]]',
+    sessions: [
+      link({
+        sessionId: 'ses_main',
+        runState: 'idle',
+        lastTurnOutcome: 'completed',
+        turnLastMessage: '[[AM3000_NO_REPLY]]'
+      })
+    ]
+  });
+  assert.deepStrictEqual(detectNotificationEvents(prevVoice, silentVoice), []);
+
+  // A side fork finishing with no_update must not borrow next.lastMessage from the primary session.
+  const prevFork = task({
+    id: 'TASK-2',
+    sessionId: 'ses_main',
+    runState: 'running',
+    sessions: [
+      link({ sessionId: 'ses_main', runState: 'running', lastMessage: 'Primary reply' }),
+      link({ sessionId: 'ses_fork', kind: 'btw', runState: 'running' })
+    ]
+  });
+  const nextFork = task({
+    id: 'TASK-2',
+    sessionId: 'ses_main',
+    runState: 'running',
+    lastMessage: 'Primary reply',
+    sessions: [
+      link({ sessionId: 'ses_main', runState: 'running', lastMessage: 'Primary reply' }),
+      link({ sessionId: 'ses_fork', kind: 'btw', runState: 'idle', lastTurnOutcome: 'no_update' })
+    ]
+  });
+  assert.deepStrictEqual(detectNotificationEvents(prevFork, nextFork), []);
 });
 
 test('notifyableRequests skips the task you are looking at, including asks', () => {

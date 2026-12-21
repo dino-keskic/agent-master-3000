@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { BoardTask, GlobalSettings, ProjectFolder, PromptImage } from '../../../shared/types';
 import { imageCountLabel } from '../../../shared/composer/promptImages';
 import { deriveTaskTitle } from '../../../shared/format';
+import { pullRequestIn, ticketInText } from '../../../shared/task/links';
 import { notifySuccess, reportError } from '../../app/notify';
 import { WorktreeTarget, useWorktreeTarget } from './useWorktreeTarget';
 
@@ -39,27 +40,64 @@ export interface NewTaskDraft {
   create: (text: string) => Promise<void>;
 }
 
+function relatedWorktreeCwds(
+  tasks: BoardTask[],
+  ticketRef: string | undefined,
+  pr: { repo: string; number: number } | undefined
+): string[] {
+  if (!ticketRef && !pr) return [];
+  const wantedTicket = ticketRef?.toLowerCase();
+  const wantedPr = pr ? `${pr.repo.toLowerCase()}#${pr.number}` : undefined;
+  const cwds: string[] = [];
+  for (const task of tasks) {
+    if (!task.cwd) continue;
+    const matches = (task.links || []).some((link) => {
+      const ref = link.ref?.toLowerCase();
+      if (!ref) return false;
+      return (wantedTicket && ref === wantedTicket) || (wantedPr && ref === wantedPr);
+    });
+    if (matches) cwds.push(task.cwd);
+  }
+  return cwds;
+}
+
 export function useNewTaskDraft(
   settings: GlobalSettings,
   projects: ProjectFolder[],
+  tasks: BoardTask[],
   onCreateTask: (taskInput: Partial<BoardTask>, startImmediately?: boolean) => Promise<void>
 ): NewTaskDraft {
   const [prompt, setPrompt] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const project = projects.find(p => p.id === settings.selectedProjectId) || projects[0];
-  const worktree = useWorktreeTarget(project?.path, settings.defaultCwd);
+  const ticket = useMemo(() => ticketInText(prompt), [prompt]);
+  const pullRequest = useMemo(() => pullRequestIn(undefined, prompt), [prompt]);
+  const relatedCwds = useMemo(
+    () => relatedWorktreeCwds(tasks, ticket?.ref, pullRequest),
+    [tasks, ticket?.ref, pullRequest]
+  );
+  const worktree = useWorktreeTarget(project?.path, settings.defaultCwd, undefined, {
+    ticket,
+    pullRequest,
+    relatedCwds
+  });
 
   // A new task lands in the first column, so that column's autoRun — not a
   // separate composer toggle — decides whether the agent starts right away.
   const firstColumn = settings.columns[0];
   const runsOnCreate = firstColumn?.autoRun === true;
 
-  const createFrom = async (text: string, composed: string, images?: PromptImage[]) => {
+  const createFrom = async (
+    text: string,
+    composed: string,
+    images?: PromptImage[],
+    resolveOpts?: { forceReuseForTicket?: boolean }
+  ) => {
     const turn = composed.trim() || text;
     // A card dropped as a picture with nothing typed still needs a name.
     const derivedTitle = deriveTaskTitle(text) || imageCountLabel(images || []);
-    const { cwd, worktreeName } = await worktree.resolveCwd(text);
+    const { cwd, worktreeName, existing } = await worktree.resolveCwd(text, undefined, resolveOpts);
 
     await onCreateTask(
       {
@@ -82,7 +120,9 @@ export function useNewTaskDraft(
 
     notifySuccess(
       runsOnCreate ? 'Agent dispatched' : 'Queued',
-      worktreeName ? `"${derivedTitle}" in worktree ${worktreeName}` : `"${derivedTitle}"`
+      worktreeName
+        ? `"${derivedTitle}" in ${existing ? 'existing ' : ''}worktree ${worktreeName}`
+        : `"${derivedTitle}"`
     );
   };
 
@@ -117,7 +157,7 @@ export function useNewTaskDraft(
 
       setIsSubmitting(true);
       try {
-        await createFrom(typed, typed);
+        await createFrom(typed, typed, undefined, { forceReuseForTicket: true });
       } catch (err) {
         reportError('Could not create task', err);
       } finally {

@@ -6,7 +6,9 @@ import {
   applyMenuEntry,
   composerMenuEntries,
   composerMenuHint,
-  moveMenuActive
+  isMenuEntryDisabled,
+  moveMenuActive,
+  resolveMenuActive
 } from '../../../shared/composer/menu';
 import { useMenuLookups } from './useMenuLookups';
 
@@ -23,7 +25,7 @@ export interface ComposerMenu {
   entries: ComposerMenuEntry[];
   active: number;
   setActive: (index: number) => void;
-  /** Arrow keys, wrapping at both ends. */
+  /** Arrow keys, skipping disabled rows and wrapping at both ends. */
   moveBy: (delta: number) => void;
   loading: boolean;
   error?: string;
@@ -45,7 +47,7 @@ export function useComposerMenu(
   // The highlighted row is remembered against the token it was chosen in, so
   // typing one more character starts back at the top without an effect to
   // reset it.
-  const [highlight, setHighlight] = useState({ token: '', index: 0 });
+  const [highlight, setHighlight] = useState({ token: '', index: -1 });
   const [dismissedAt, setDismissedAt] = useState<number | null>(null);
 
   const hit = composerTrigger(value, cursor);
@@ -55,14 +57,13 @@ export function useComposerMenu(
   const query = trigger?.query || '';
   const kind = hit?.kind;
   const token = `${kind || ''}:${query}`;
-  const active = highlight.token === token ? highlight.index : 0;
 
   // A dismissal belongs to the token it was made in. Once the caret has left
   // that token there is nothing to keep closed, and a later `@` at the same
   // offset has to be able to open.
   if (!trigger && dismissedAt !== null) setDismissedAt(null);
 
-  const lookups = useMenuLookups(open && kind === 'at', query, cwd);
+  const lookups = useMenuLookups(open && kind === 'at', open && kind === 'slash', query, cwd);
 
   const commandPool = useMemo(
     () => sortSlashCommands(dedupeSlashCommands([...(slashCommands || []), ...lookups.agentCommands])),
@@ -77,18 +78,30 @@ export function useComposerMenu(
     [open, kind, query, commandPool, lookups.files, lookups.mentions]
   );
 
+  const active = resolveMenuActive(entries, highlight.token === token ? highlight.index : -1);
+
   return {
     open,
     entries,
     active,
-    setActive: (index) => setHighlight({ token, index }),
-    moveBy: (delta) => setHighlight({ token, index: moveMenuActive(active, entries.length, delta) }),
+    setActive: (index) => {
+      const entry = entries[index];
+      if (entry && !isMenuEntryDisabled(entry)) setHighlight({ token, index });
+    },
+    moveBy: (delta) =>
+      setHighlight((prev) => {
+        const current = resolveMenuActive(entries, prev.token === token ? prev.index : -1);
+        return { token, index: moveMenuActive(entries, current, delta) };
+      }),
     loading: lookups.loading,
     // An error from a lookup for a token the caret has since left is history.
     error: open && kind === 'at' ? lookups.error : undefined,
     emptyHint: composerMenuHint(kind || 'at', !!cwd),
     dismiss: () => setDismissedAt(start ?? null),
-    reset: () => setDismissedAt(null),
+    reset: () => {
+      setDismissedAt(null);
+      setHighlight({ token: '', index: -1 });
+    },
     apply: (entry) => (trigger ? applyMenuEntry(entry, value, trigger, cursor) : null)
   };
 }

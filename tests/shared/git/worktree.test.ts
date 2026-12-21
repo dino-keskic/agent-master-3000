@@ -5,17 +5,23 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import {
+  WorktreeEntry,
   branchFolder,
+  findMatchingWorktree,
   githubRepoOfRemote,
+  isWorktreeOfRepo,
   parseGitPorcelain,
   parseRemotes,
   parseWorktreeList,
   pullRequestBranchName,
   remoteForRepo,
+  resolveWorktreeSelection,
   ticketSlug,
   worktreeBranch,
   worktreeName,
+  worktreeNameFromPath,
   worktreePath,
+  worktreeRepoBucket,
   worktreeSlug
 } from '../../../shared/git/worktree.js';
 import { taskTicket, ticketInText } from '../../../shared/task/links.js';
@@ -31,7 +37,21 @@ test('worktree slug and git worktree create', async (t) => {
     );
     assert.strictEqual(worktreeSlug('   '), 'task');
     assert.strictEqual(worktreeBranch('fix-navbar'), 'acp/fix-navbar');
-    assert.strictEqual(worktreePath('/src/web-app/', 'foo'), '/src/web-app/.worktrees/foo');
+    const wtPath = worktreePath('/home/me/.local/share/agent-master-3000/worktrees', '/src/web-app/', 'foo');
+    assert.ok(wtPath.startsWith('/home/me/.local/share/agent-master-3000/worktrees/web-app-'));
+    assert.ok(wtPath.endsWith('/foo'));
+    assert.notStrictEqual(worktreeRepoBucket('/a/web-app'), worktreeRepoBucket('/b/web-app'));
+    assert.strictEqual(worktreeRepoBucket('/a/web-app/'), worktreeRepoBucket('/a/web-app'));
+    assert.strictEqual(
+      worktreeNameFromPath(wtPath, '/src/web-app', '/home/me/.local/share/agent-master-3000/worktrees'),
+      'foo'
+    );
+    assert.strictEqual(worktreeNameFromPath('/custom/wts/web-app-123456/bar', '/src/web-app', '/custom/wts'), 'bar');
+    assert.strictEqual(worktreeNameFromPath('/src/web-app/.worktrees/legacy', '/src/web-app'), 'legacy');
+    assert.strictEqual(worktreeNameFromPath('/src/web-app.worktrees/sibling', '/src/web-app'), 'sibling');
+    assert.ok(isWorktreeOfRepo(wtPath, '/src/web-app', '/home/me/.local/share/agent-master-3000/worktrees'));
+    assert.ok(isWorktreeOfRepo('/src/web-app/.worktrees/legacy', '/src/web-app'));
+    assert.ok(!isWorktreeOfRepo('/home/me/.local/share/agent-master-3000/worktrees/web-app-000000/foo', '/other/web-app'));
     assert.deepStrictEqual(
       parseGitPorcelain(' M lib/foo.dart\nA  lib/bar.dart\nR  old.dart -> new.dart\n'),
       ['lib/foo.dart', 'lib/bar.dart', 'new.dart']
@@ -145,9 +165,105 @@ test('worktree slug and git worktree create', async (t) => {
     assert.strictEqual(ticketInText('write the file as UTF-8 please'), undefined);
   });
 
+  await t.test('findMatchingWorktree and resolveWorktreeSelection handle tickets, PRs and overrides', () => {
+    const checkouts: WorktreeEntry[] = [
+      { path: '/src/web-app', branch: 'main', detached: false, bare: false, prunable: false },
+      { path: '/wts/web-app-abc/web-1234', branch: 'acp/web-1234', detached: false, bare: false, prunable: false },
+      { path: '/wts/web-app-abc/fix-login', branch: 'feat/WEB-5678-login', detached: false, bare: false, prunable: false },
+      { path: '/wts/web-app-abc/pr-branch', branch: 'fix/plan-editor', detached: false, bare: false, prunable: false }
+    ];
+
+    assert.strictEqual(
+      findMatchingWorktree(checkouts, { ticket: { ref: 'WEB-1234', kind: 'jira' }, mainPath: '/src/web-app' })?.path,
+      '/wts/web-app-abc/web-1234'
+    );
+    assert.strictEqual(
+      findMatchingWorktree(checkouts, { ticket: { ref: 'WEB-5678', kind: 'jira' }, mainPath: '/src/web-app' })?.path,
+      '/wts/web-app-abc/fix-login'
+    );
+    // Prefix collision guard: WEB-123 must not match WEB-1234.
+    assert.strictEqual(
+      findMatchingWorktree(checkouts, { ticket: { ref: 'WEB-123', kind: 'jira' }, mainPath: '/src/web-app' }),
+      undefined
+    );
+    assert.strictEqual(
+      findMatchingWorktree(checkouts, { prBranch: 'fix/plan-editor', mainPath: '/src/web-app' })?.path,
+      '/wts/web-app-abc/pr-branch'
+    );
+    assert.strictEqual(
+      findMatchingWorktree(checkouts, {
+        ticket: { ref: 'WEB-9999', kind: 'jira' },
+        mainPath: '/src/web-app',
+        taskCwds: ['/wts/web-app-abc/fix-login']
+      })?.path,
+      '/wts/web-app-abc/fix-login'
+    );
+
+    // No ticket -> default main checkout, createNew false.
+    const plain = resolveWorktreeSelection({
+      isRepo: true,
+      mainPath: '/src/web-app',
+      projectPath: '/src/web-app',
+      checkouts,
+      manual: null
+    });
+    assert.strictEqual(plain.createNew, false);
+    assert.strictEqual(plain.autoMode, 'none');
+    assert.strictEqual(plain.target, '/src/web-app');
+
+    // Ticket with no existing worktree -> New worktree selected by default.
+    const freshTicket = resolveWorktreeSelection({
+      isRepo: true,
+      mainPath: '/src/web-app',
+      projectPath: '/src/web-app',
+      checkouts,
+      ticket: { ref: 'WEB-9999', kind: 'jira' },
+      manual: null
+    });
+    assert.strictEqual(freshTicket.createNew, true);
+    assert.strictEqual(freshTicket.autoMode, 'new');
+
+    // Ticket with existing worktree -> Existing worktree selected by default.
+    const existingTicket = resolveWorktreeSelection({
+      isRepo: true,
+      mainPath: '/src/web-app',
+      projectPath: '/src/web-app',
+      checkouts,
+      ticket: { ref: 'WEB-1234', kind: 'jira' },
+      manual: null
+    });
+    assert.strictEqual(existingTicket.createNew, false);
+    assert.strictEqual(existingTicket.autoMode, 'existing');
+    assert.strictEqual(existingTicket.target, '/wts/web-app-abc/web-1234');
+
+    // Manual override respected within the same ticket scope, reset on ticket change.
+    const overridden = resolveWorktreeSelection({
+      isRepo: true,
+      mainPath: '/src/web-app',
+      projectPath: '/src/web-app',
+      checkouts,
+      ticket: { ref: 'WEB-9999', kind: 'jira' },
+      manual: { scopeKey: freshTicket.scopeKey, createNew: false, target: '/src/web-app' }
+    });
+    assert.strictEqual(overridden.createNew, false);
+    assert.strictEqual(overridden.target, '/src/web-app');
+
+    const newTicket = resolveWorktreeSelection({
+      isRepo: true,
+      mainPath: '/src/web-app',
+      projectPath: '/src/web-app',
+      checkouts,
+      ticket: { ref: 'WEB-7777', kind: 'jira' },
+      manual: { scopeKey: freshTicket.scopeKey, createNew: false, target: '/src/web-app' }
+    });
+    assert.strictEqual(newTicket.createNew, true);
+    assert.strictEqual(newTicket.autoMode, 'new');
+  });
+
   await t.test('a new branch starts from the refreshed base, not from a stale checkout', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'acp-wt-remote-'));
     const origin = path.join(dir, 'origin');
+    const worktreesRoot = path.join(dir, 'worktrees');
     const run = (cwd: string, args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
 
     fs.mkdirSync(origin);
@@ -167,7 +283,11 @@ test('worktree slug and git worktree create', async (t) => {
     run(origin, ['commit', '-am', 'two']);
     const tip = run(origin, ['rev-parse', 'HEAD']);
 
-    const created = await createTaskWorktree(work, { ticket: { ref: 'WEB-1', kind: 'jira' } });
+    const created = await createTaskWorktree(
+      work,
+      { ticket: { ref: 'WEB-1', kind: 'jira' } },
+      { worktreesDir: worktreesRoot }
+    );
     assert.strictEqual(created.base, 'master');
     assert.strictEqual(created.baseUpdated, true);
     assert.strictEqual(run(created.path, ['rev-parse', 'HEAD']), tip);
@@ -177,8 +297,11 @@ test('worktree slug and git worktree create', async (t) => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  await t.test('gitInfo reports a repo and createTaskWorktree adds a folder inside it', async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'acp-wt-'));
+  await t.test('gitInfo reports a repo and createTaskWorktree places worktrees in worktreesDir outside source', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'acp-wt-'));
+    const root = path.join(dir, 'repo');
+    const worktreesRoot = path.join(dir, 'worktrees');
+    fs.mkdirSync(root);
     execFileSync('git', ['init', '-b', 'master'], { cwd: root });
     execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: root });
     execFileSync('git', ['config', 'user.name', 'Test'], { cwd: root });
@@ -190,20 +313,43 @@ test('worktree slug and git worktree create', async (t) => {
     assert.strictEqual(info.isRepo, true);
     assert.strictEqual(info.branch, 'master');
 
-    const created = await createTaskWorktree(root, { name: 'Fix navbar overflow' });
+    const created = await createTaskWorktree(
+      root,
+      { name: 'Fix navbar overflow' },
+      { worktreesDir: worktreesRoot }
+    );
     assert.strictEqual(created.branch, 'acp/fix-navbar-overflow');
-    assert.strictEqual(created.path, path.join(created.root, '.worktrees', 'fix-navbar-overflow'));
-    // Inside the repo, so it must not show up as something to commit.
-    assert.match(fs.readFileSync(path.join(root, '.git', 'info', 'exclude'), 'utf8'), /^\/\.worktrees\/$/m);
+    assert.strictEqual(
+      created.path,
+      worktreePath(fs.realpathSync(worktreesRoot), created.root, 'fix-navbar-overflow')
+    );
+    assert.ok(!created.path.startsWith(fs.realpathSync(root) + path.sep), 'worktree is created outside the source folder');
     assert.strictEqual(execFileSync('git', ['status', '--porcelain'], { cwd: root, encoding: 'utf8' }).trim(), '');
     assert.ok(fs.existsSync(created.path));
     assert.ok(fs.existsSync(path.join(created.path, 'README.md')));
 
-    const ticketed = await createTaskWorktree(root, { name: 'Fix navbar overflow', ticket: { ref: 'WEB-1234', kind: 'jira' } });
+    const ticketed = await createTaskWorktree(
+      root,
+      { name: 'Fix navbar overflow', ticket: { ref: 'WEB-1234', kind: 'jira' } },
+      { worktreesDir: worktreesRoot }
+    );
     assert.strictEqual(ticketed.branch, 'acp/web-1234');
     assert.strictEqual(ticketed.name, 'web-1234');
 
-    const second = await createTaskWorktree(root, { name: 'Fix navbar overflow' });
+    // Reuses existing ticket worktree when reuseExisting is requested.
+    const reused = await createTaskWorktree(
+      root,
+      { name: 'Another task for WEB-1234', ticket: { ref: 'WEB-1234', kind: 'jira' }, reuseExisting: true },
+      { worktreesDir: worktreesRoot }
+    );
+    assert.strictEqual(reused.existing, true);
+    assert.strictEqual(reused.path, ticketed.path);
+
+    const second = await createTaskWorktree(
+      root,
+      { name: 'Fix navbar overflow' },
+      { worktreesDir: worktreesRoot }
+    );
     assert.strictEqual(second.branch, 'acp/fix-navbar-overflow-2');
     assert.ok(fs.existsSync(second.path));
 
@@ -219,6 +365,6 @@ test('worktree slug and git worktree create', async (t) => {
     assert.strictEqual(outside.isRepo, false);
     assert.deepStrictEqual(await listWorktrees(os.tmpdir()), []);
 
-    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true });
   });
 });

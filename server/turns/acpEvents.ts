@@ -1,4 +1,4 @@
-import { listTaskSessions, sessionCwd } from '../../shared/task/sessions.js';
+import { isSessionBusy, listTaskSessions, sessionCwd } from '../../shared/task/sessions.js';
 import { acpManager } from '../acp/client.js';
 import { attachChangeSummary } from '../board/queries.js';
 import { BoardPoller } from '../board/poller.js';
@@ -79,8 +79,10 @@ export function registerAcpEvents(publisher: BoardPublisher, orchestrator: TurnO
      * task.
      */
     const link = sessionId ? task?.sessions?.find((s) => s.sessionId === sessionId) : undefined;
-    const sessionRunning = link ? link.runState === 'running' : task?.runState === 'running';
-    const acceptLogs = task && (sessionRunning || acpManager.isImporting(taskId));
+    const sessionActive =
+      (link ? isSessionBusy(link.runState) : isSessionBusy(task?.runState))
+      || (!!sessionId && acpManager.isSessionTurnInFlight(sessionId));
+    const acceptLogs = task && (sessionActive || acpManager.isImporting(taskId));
     if (!acceptLogs && event.type !== 'status_change' && event.type !== 'error') return;
 
     if (event.type === 'log' && event.log) {

@@ -34,7 +34,7 @@ export type { RouteContext } from './context.js';
 export function registerRoutes(app: Express, ctx: RouteContext): void {
   registerBoardRoutes(app, ctx);
   registerProjectRoutes(app, ctx);
-  registerWorkspaceRoutes(app);
+  registerWorkspaceRoutes(app, ctx);
   registerSetupRoutes(app, ctx);
   registerSessionImportRoutes(app, ctx);
   registerTaskRoutes(app, ctx);

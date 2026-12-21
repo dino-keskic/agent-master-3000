@@ -47,7 +47,8 @@ import {
   TaskLinkSource,
   TaskLogItem,
   TaskRunState,
-  TaskSessionLink
+  TaskSessionLink,
+  TurnOutcome
 } from '../../shared/types.js';
 import { BoardDocument } from './document.js';
 
@@ -271,27 +272,38 @@ export class TaskStore extends BoardDocument {
     return task;
   }
 
-  public setRunState(taskId: string, runState: TaskRunState): BoardTask | null {
+  public setRunState(taskId: string, runState: TaskRunState, outcome?: TurnOutcome): BoardTask | null {
     const task = this.getTask(taskId);
     if (!task) return null;
     const previousState = task.runState;
-    if (previousState === runState) return task;
+    if (previousState === runState) {
+      if (runState === 'idle' && outcome && task.lastTurnOutcome !== outcome) {
+        task.lastTurnOutcome = outcome;
+        this.save();
+      }
+      return task;
+    }
     const now = Date.now();
     task.runState = runState;
     if (runState === 'running') {
       task.error = undefined;
+      task.lastTurnOutcome = undefined;
       task.activeTurnStartedAt = now;
       if (previousState !== 'awaiting_input') {
+        task.turnLastMessage = undefined;
         task.lastPromptStartedAt = now;
         task.lastTurnDurationMs = undefined;
       }
-    } else if (previousState === 'running') {
-      if (task.activeTurnStartedAt && now > task.activeTurnStartedAt) {
-        task.durationMs = (task.durationMs || 0) + (now - task.activeTurnStartedAt);
-      }
-      task.activeTurnStartedAt = undefined;
-      if (task.lastPromptStartedAt && now > task.lastPromptStartedAt) {
-        task.lastTurnDurationMs = now - task.lastPromptStartedAt;
+    } else {
+      if (runState === 'idle') task.lastTurnOutcome = outcome;
+      if (previousState === 'running') {
+        if (task.activeTurnStartedAt && now > task.activeTurnStartedAt) {
+          task.durationMs = (task.durationMs || 0) + (now - task.activeTurnStartedAt);
+        }
+        task.activeTurnStartedAt = undefined;
+        if (task.lastPromptStartedAt && now > task.lastPromptStartedAt) {
+          task.lastTurnDurationMs = now - task.lastPromptStartedAt;
+        }
       }
     }
     task.updatedAt = now;
@@ -342,10 +354,15 @@ export class TaskStore extends BoardDocument {
   }
 
   /** Records what one session is doing; the task's own state follows from it. */
-  public setSessionRunState(taskId: string, sessionId: string, runState: TaskRunState): BoardTask | null {
+  public setSessionRunState(
+    taskId: string,
+    sessionId: string,
+    runState: TaskRunState,
+    outcome?: TurnOutcome
+  ): BoardTask | null {
     const task = this.getTask(taskId);
     if (!task) return null;
-    if (setLinkRunState(task, sessionId, runState)) this.save();
+    if (setLinkRunState(task, sessionId, runState, outcome)) this.save();
     return task;
   }
 

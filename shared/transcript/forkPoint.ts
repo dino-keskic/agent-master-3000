@@ -7,6 +7,8 @@
  */
 
 import { TaskLogItem } from '../types.js';
+import { stripDcpArtifacts } from './dcp.js';
+import { isVoiceIgnorePrefix, isVoiceIgnoreReply } from '../voice/voicePrompt.js';
 
 export type ForkMode = 'after' | 'before';
 
@@ -37,6 +39,13 @@ const ROUTINE_INFO_MESSAGES = new Set([
 ]);
 
 export function isNoiseLog(log: Pick<TaskLogItem, 'type' | 'text'>): boolean {
+  if (log.type === 'agent_say') {
+    const raw = log.text || '';
+    if (isVoiceIgnoreReply(raw)) return true;
+    if (raw.trim().length > 0 && !stripDcpArtifacts(raw)) return true;
+    const trimmed = raw.trim();
+    return trimmed.startsWith('[[') && isVoiceIgnorePrefix(raw);
+  }
   if (log.type !== 'info') return false;
   return ROUTINE_INFO_MESSAGES.has((log.text || '').trim());
 }

@@ -12,7 +12,7 @@ import { sliceMessagesForFork, sliceV2MessagesForFork } from '../../shared/trans
 import { openDb } from './db.js';
 import { adoptV1Session } from './migrateV1.js';
 import { findProject } from './projects.js';
-import { V2_SESSION_TABLE, isV2Schema } from './schemaV2.js';
+import { V2_SESSION_TABLE, hasV2PartTable, isV2Schema } from './schemaV2.js';
 
 const BUSY_TIMEOUT_MS = 5_000;
 
@@ -209,14 +209,24 @@ function copyV1Messages(
   };
 }
 
+interface SessionPartRow {
+  message_id: string;
+  ordinal: number;
+  type: string;
+  call_id: string | null;
+  time_created: number;
+  time_updated: number;
+  data: string;
+}
+
 /**
- * OpenCode 2: one `session_message` row per entry, parts inside it, ordered by
- * `seq` — which is unique per session and handed out from the session's
- * counter in `event_sequence`. The copy keeps every `seq` and starts its own
- * counter where the source's stands; without that row OpenCode numbers the
- * next prompt from zero and it collides with the copied history. This is
- * what OpenCode's own fork writes, less the pointer back to the source: a copy
- * made here stands on its own.
+ * OpenCode 2: one `session_message` row per entry (with split assistant parts
+ * in `session_part` on newer 2.x), ordered by `seq` — which is unique per
+ * session and handed out from the session's counter in `event_sequence`. The
+ * copy keeps every `seq` and starts its own counter where the source's stands;
+ * without that row OpenCode numbers the next prompt from zero and it collides
+ * with the copied history. This is what OpenCode's own fork writes, less the
+ * pointer back to the source: a copy made here stands on its own.
  */
 function copyV2Messages(
   db: WritableDb,
@@ -253,16 +263,39 @@ function copyV2Messages(
   const pruned = prune ? pruneV2Messages(trimmed, prune.keepImages) : undefined;
   const messages = pruned ? pruned.items : trimmed;
 
+  const hasParts = hasV2PartTable(db);
+  const partsByMessage = new Map<string, SessionPartRow[]>();
+  if (hasParts) {
+    const partRows = db
+      .prepare(
+        `SELECT message_id, ordinal, type, call_id, time_created, time_updated, data
+         FROM session_part WHERE session_id = ? ORDER BY message_id, ordinal`
+      )
+      .all(sourceSessionId) as unknown as SessionPartRow[];
+    for (const part of partRows) {
+      const list = partsByMessage.get(part.message_id);
+      if (list) list.push(part);
+      else partsByMessage.set(part.message_id, [part]);
+    }
+  }
+
   const insertMessage = db.prepare(`
     INSERT INTO session_message (id, session_id, type, seq, time_created, time_updated, data)
     VALUES (?, ?, ?, ?, ?, ?, ?)
   `);
+  const insertPart = hasParts
+    ? db.prepare(`
+        INSERT INTO session_part (message_id, session_id, ordinal, type, call_id, time_created, time_updated, data)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `)
+    : null;
   const nextId = ascendingIds(now);
   let copiedCost = 0;
   for (const message of messages) {
     if (message.type === 'assistant') copiedCost += messageCost(message.data);
+    const newMessageId = nextId('msg');
     insertMessage.run(
-      nextId('msg'),
+      newMessageId,
       newSessionId,
       String(message.type),
       Number(message.seq) || 0,
@@ -270,6 +303,20 @@ function copyV2Messages(
       message.time_updated || now,
       message.data || '{}'
     );
+    if (insertPart) {
+      for (const part of partsByMessage.get(message.id) ?? []) {
+        insertPart.run(
+          newMessageId,
+          newSessionId,
+          Number(part.ordinal) || 0,
+          String(part.type),
+          part.call_id ?? null,
+          part.time_created || now,
+          part.time_updated || now,
+          part.data || '{}'
+        );
+      }
+    }
   }
   db.prepare('INSERT INTO event_sequence (aggregate_id, seq) VALUES (?, ?)').run(newSessionId, seedSeq);
   return {

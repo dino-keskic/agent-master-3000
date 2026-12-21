@@ -1,7 +1,7 @@
 import React, { useMemo, useRef } from 'react';
 import { Tabs } from '@mantine/core';
 import { OpenCodeModel } from '../../../shared/sessions/types';
-import { BoardTask, TaskLogItem } from '../../../shared/types';
+import { BoardTask, PendingRequest, PermissionAnswer, TaskLogItem } from '../../../shared/types';
 import { PendingPrompt } from '../../../shared/turns/pendingPrompts';
 import { ViewedSession, sessionTabLabel } from '../../../shared/task/viewedSession';
 import { openChangelogComments } from '../../../shared/review/changelogComments';
@@ -49,6 +49,9 @@ interface DrawerTabsProps {
   models: OpenCodeModel[];
   /** Log id currently anchored for a mid-session fork. */
   forkAnchorLogId?: string;
+  pendingRequest?: PendingRequest;
+  pendingRequestBusy?: boolean;
+  onAnswerRequest?: (answer: PermissionAnswer) => void;
   onForkLog?: (log: TaskLogItem, mode: ForkMode) => void;
   onUseAgent?: (agentId: string) => void;
   onInsertSkill?: (name: string) => void;
@@ -72,6 +75,9 @@ export const DrawerTabs: React.FC<DrawerTabsProps> = ({
   changedFiles,
   models,
   forkAnchorLogId,
+  pendingRequest,
+  pendingRequestBusy,
+  onAnswerRequest,
   onForkLog,
   onUseAgent,
   onInsertSkill,
@@ -125,6 +131,9 @@ export const DrawerTabs: React.FC<DrawerTabsProps> = ({
           }}
           callerLabel={view.isSubagentView ? (view.caller?.label || 'the calling agent') : undefined}
           forkAnchorLogId={forkAnchorLogId}
+          pendingRequest={pendingRequest}
+          pendingRequestBusy={pendingRequestBusy}
+          onAnswerRequest={onAnswerRequest}
           onOpenSubagent={actions.selectSession}
           onForkLog={!conversationOnly && !view.isSubagentView ? onForkLog : undefined}
           jumpRef={jumpRef}

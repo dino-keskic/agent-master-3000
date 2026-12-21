@@ -4,6 +4,8 @@ import { AcpSessionSummary } from '../../shared/sessions/types.js';
 import { BoardTask, TaskSessionLink } from '../../shared/types.js';
 import { listTaskSessions, recordedRunSettings } from '../../shared/task/sessions.js';
 import { billedSessionCost, totalSessionCost } from '../../shared/sessions/cost.js';
+import { stripDcpArtifacts } from '../../shared/transcript/dcp.js';
+import { isVoiceIgnoreReply } from '../../shared/voice/voicePrompt.js';
 import { modelInfoForSession } from './models.js';
 import { CwdProbe, matchProjectName, probeDirectories, worktreeLabel } from './projects.js';
 import { readOffThread } from './readerThread.js';
@@ -19,11 +21,21 @@ let lastProjects: { name: string; path: string; id?: string }[] = [];
  * The link records what the board knew when the session was created; a fork
  * that has been working since then would otherwise show "$0" forever.
  */
-function enrichSessionLinks(task: BoardTask, sessionsById: Map<string, AcpSessionSummary>): TaskSessionLink[] | undefined {
+function enrichSessionLinks(
+  task: BoardTask,
+  sessionsById: Map<string, AcpSessionSummary>,
+  probes: Map<string, CwdProbe>
+): TaskSessionLink[] | undefined {
   if (!task.sessions || task.sessions.length === 0) return task.sessions;
   return task.sessions.map((link) => {
     const live = sessionsById.get(link.sessionId);
-    if (!live) return link;
+    const dirProbe = link.cwd ? probes.get(link.cwd) : undefined;
+    const cwdExists = link.cwd
+      ? (dirProbe ? dirProbe.exists : (live?.cwdExists ?? link.cwdExists))
+      : undefined;
+    if (!live) {
+      return link.cwd ? { ...link, cwdExists } : link;
+    }
     const billed = billedSessionCost(link, live.cost, live.inheritedCost);
     const runsOn = recordedRunSettings(task, link, live);
     // While a new turn just started locally before OpenCode flushes its rows,
@@ -34,6 +46,7 @@ function enrichSessionLinks(task: BoardTask, sessionsById: Map<string, AcpSessio
       (!live.lastPromptStartedAt || live.lastPromptStartedAt < link.lastPromptStartedAt);
     return {
       ...link,
+      ...(link.cwd ? { cwdExists } : {}),
       title: !isPlaceholderSessionTitle(live.title) ? live.title : (link.title || live.title),
       cost: billed > 0 ? billed : undefined,
       tokenCount: live.tokenCount ?? link.tokenCount,
@@ -59,16 +72,31 @@ export function rememberProjects(projects: { name: string; path: string; id?: st
   lastProjects = projects;
 }
 
+function lastVisibleAgentSay(logs: BoardTask['logs'] | undefined): string | undefined {
+  if (!logs) return undefined;
+  for (let i = logs.length - 1; i >= 0; i--) {
+    const log = logs[i];
+    if (log && log.type === 'agent_say' && log.text.trim() && !isVoiceIgnoreReply(log.text)) {
+      const clean = stripDcpArtifacts(log.text);
+      if (clean) return clean;
+    }
+  }
+  return undefined;
+}
+
 export function overlayLiveStatus(
   task: BoardTask,
   probe?: CwdProbe,
   session?: AcpSessionSummary,
   projects: { name: string; path: string; id?: string }[] = lastProjects,
-  sessionsById: Map<string, AcpSessionSummary> = lastSessions
+  sessionsById: Map<string, AcpSessionSummary> = lastSessions,
+  probes: Map<string, CwdProbe> = lastProbes
 ): BoardTask {
   const label = worktreeLabel(task.cwd);
   const lastUser = clipText(task.lastUserMessage || lastLogText(task.logs, 'user_say') || task.prompt);
-  const lastAgent = clipText(task.lastMessage || lastLogText(task.logs, 'agent_say'));
+  const cachedClean = task.lastMessage ? stripDcpArtifacts(task.lastMessage) : '';
+  const cachedAgent = cachedClean && !isVoiceIgnoreReply(task.lastMessage!) ? cachedClean : undefined;
+  const lastAgent = clipText(cachedAgent || lastVisibleAgentSay(task.logs), 320);
   // The task's own folder answers first: moving a task to another project
   // rewrites that folder, while the OpenCode session stays filed under the
   // project it was created in and would otherwise keep the old label on screen.
@@ -77,7 +105,7 @@ export function overlayLiveStatus(
     || projects.find((project) => project.id && project.id === task.projectId)?.name;
   const dirtyFiles = label && probe?.dirty ? probe.dirtyFiles : [];
   const modelInfo = modelInfoForSession(session?.model || task.model);
-  const sessions = enrichSessionLinks(task, sessionsById);
+  const sessions = enrichSessionLinks(task, sessionsById, probes);
   const billed = sessions && sessions.length > 0
     ? totalSessionCost(sessions)
     : (session?.cost ?? task.cost);
@@ -131,10 +159,29 @@ function remember(fresh: Map<string, AcpSessionSummary>): Map<string, AcpSession
   return fresh;
 }
 
+/** Mark a folder as existing in the live probe cache after a validated move. */
+export function noteDirectoryExists(cwd: string): void {
+  if (!cwd) return;
+  const existing = lastProbes.get(cwd);
+  if (!existing || !existing.exists) {
+    lastProbes.set(cwd, { exists: true, dirty: false, dirtyFiles: [] });
+  }
+}
+
+/** Mark a removed worktree directory as gone in the live probe cache. */
+export function noteDirectoryRemoved(cwd: string): void {
+  if (!cwd) return;
+  lastProbes.set(cwd, { exists: false, dirty: false, dirtyFiles: [] });
+}
+
 export async function hydrateTasks(tasks: BoardTask[], projects?: { name: string; path: string; id?: string }[]): Promise<BoardTask[]> {
   if (projects) lastProjects = projects;
   if (tasks.length === 0) return tasks;
-  lastProbes = await probeDirectories(tasks.map((task) => task.cwd));
+  const dirs = tasks.flatMap((task) => [
+    task.cwd,
+    ...listTaskSessions(task).map((link) => link.cwd).filter((cwd): cwd is string => Boolean(cwd))
+  ]);
+  lastProbes = await probeDirectories(dirs);
   // Every linked session, not just the primary one — the sidebar prices forks too.
   lastSessions = await readOffThread(
     'sessionsById',

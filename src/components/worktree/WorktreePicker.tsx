@@ -34,8 +34,11 @@ interface WorktreePickerProps {
 }
 
 export const WorktreePicker: React.FC<WorktreePickerProps> = ({ worktree, projectPath, slugPreview, pullRequest }) => {
-  const { checkouts, git, target, createNew } = worktree;
-  const prBranch = usePullRequestBranch(createNew && git?.isRepo ? pullRequest : undefined);
+  const { checkouts, git, target, createNew, autoMode } = worktree;
+  const fallbackPrBranch = usePullRequestBranch(
+    !worktree.prBranch && createNew && git?.isRepo ? pullRequest : undefined
+  );
+  const prBranch = worktree.prBranch || fallbackPrBranch;
   const preview = prBranch || slugPreview;
   const mainPath = git?.root;
   const current = target || projectPath;
@@ -54,7 +57,7 @@ export const WorktreePicker: React.FC<WorktreePickerProps> = ({ worktree, projec
         <Tooltip
           label={prBranch
             ? `Checks out the pull request's branch ${prBranch} in its own worktree`
-            : `Cuts a new git worktree${slugPreview ? ` (${slugPreview})` : ''} — isolated checkout`}
+            : `Cuts a new git worktree${slugPreview ? ` (${slugPreview})` : ''} — isolated checkout${autoMode === 'new' ? ' (auto-selected for linked ticket)' : ''}`}
           withArrow
         >
           <Group gap={6} wrap="nowrap" className="min-w-0 h-7 px-1">
@@ -65,34 +68,41 @@ export const WorktreePicker: React.FC<WorktreePickerProps> = ({ worktree, projec
           </Group>
         </Tooltip>
       ) : (
-        <InlineSelect
-          label="Worktree"
-          icon={<GitBranch className="w-3.5 h-3.5" />}
-          value={current}
-          options={options}
-          onChange={worktree.setTarget}
-          title={`Runs in ${current}`}
-          searchable={options.length > 6}
-          renderOption={(option) => {
-            const entry = checkouts.find((w) => w.path === option.value);
-            const isMain = entry ? entry.path === mainPath : option.value === projectPath;
-            return (
-              <Stack gap={0} className="py-0.5 min-w-0">
-                <Group gap={6} wrap="nowrap">
-                  <Text size="xs" fw={600} className="truncate">
-                    {folderName(option.value)}
-                  </Text>
-                  {isMain && <Chip className="font-mono">main</Chip>}
-                </Group>
-                {entry && (
-                  <Text size="11px" c="dimmed" className="font-mono truncate">
-                    {branchOf(entry)}
-                  </Text>
-                )}
-              </Stack>
-            );
-          }}
-        />
+        <Group gap={6} wrap="nowrap" className="min-w-0">
+          <InlineSelect
+            label="Worktree"
+            icon={<GitBranch className="w-3.5 h-3.5" />}
+            value={current}
+            options={options}
+            onChange={worktree.setTarget}
+            title={`Runs in ${current}`}
+            searchable={options.length > 6}
+            renderOption={(option) => {
+              const entry = checkouts.find((w) => w.path === option.value);
+              const isMain = entry ? entry.path === mainPath : option.value === projectPath;
+              return (
+                <Stack gap={0} className="py-0.5 min-w-0">
+                  <Group gap={6} wrap="nowrap">
+                    <Text size="xs" fw={600} className="truncate">
+                      {folderName(option.value)}
+                    </Text>
+                    {isMain && <Chip className="font-mono">main</Chip>}
+                  </Group>
+                  {entry && (
+                    <Text size="11px" c="dimmed" className="font-mono truncate">
+                      {branchOf(entry)}
+                    </Text>
+                  )}
+                </Stack>
+              );
+            }}
+          />
+          {autoMode === 'existing' && (
+            <Tooltip label="Reusing existing worktree matched to the linked ticket or PR" withArrow>
+              <Chip tone="run" className="shrink-0">existing</Chip>
+            </Tooltip>
+          )}
+        </Group>
       )}
       {git?.isRepo && (
         <Checkbox

@@ -21,6 +21,7 @@ export interface StreamViewport {
   onScrollPositionChange: (position: { x: number; y: number }) => void;
   showEarlier: () => void;
   jumpToMessage: (log: TaskLogItem) => void;
+  scrollToAnchor: () => void;
   pageSize: number;
 }
 
@@ -38,7 +39,11 @@ function logFingerprints(log: TaskLogItem): string[] {
  * `follow` changes when the user sends something: the view jumps back to the
  * bottom and stays pinned there, even if they had scrolled up to read.
  */
-export function useStreamViewport(logs: TaskLogItem[], follow?: string): StreamViewport {
+export function useStreamViewport(
+  logs: TaskLogItem[],
+  follow?: string,
+  anchorRef?: React.RefObject<HTMLElement | null>
+): StreamViewport {
   const [visibleCount, setVisibleCount] = useState(PAGE);
   const viewportRef = useRef<HTMLDivElement>(null);
   const pinnedToBottom = useRef(true);
@@ -97,8 +102,21 @@ export function useStreamViewport(logs: TaskLogItem[], follow?: string): StreamV
     if (!pinnedToBottom.current) return;
     const el = viewportRef.current;
     if (!el) return;
-    el.scrollTop = el.scrollHeight;
-  }, [lastSig, visibleCount, follow]);
+    const anchor = anchorRef?.current;
+    if (anchor && anchor.offsetHeight > el.clientHeight - 24) {
+      const relativeTop = el.scrollTop + (anchor.getBoundingClientRect().top - el.getBoundingClientRect().top);
+      el.scrollTop = Math.max(0, relativeTop - 12);
+    } else {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [lastSig, visibleCount, follow, anchorRef]);
+
+  const scrollToAnchor = useCallback(() => {
+    pinnedToBottom.current = false;
+    requestAnimationFrame(() => {
+      anchorRef?.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    });
+  }, [anchorRef]);
 
   return {
     viewportRef,
@@ -139,6 +157,7 @@ export function useStreamViewport(logs: TaskLogItem[], follow?: string): StreamV
         });
       });
     },
+    scrollToAnchor,
     pageSize: PAGE
   };
 }

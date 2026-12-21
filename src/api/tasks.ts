@@ -46,8 +46,18 @@ export const tasksApi = {
 
   runTask: (taskId: string) => post<BoardTask>(`/api/tasks/${taskId}/run`),
 
-  promptTask: (taskId: string, prompt: string, images?: PromptImage[]) =>
-    post<BoardTask>(`/api/tasks/${taskId}/prompt`, { prompt, images }),
+  promptTask: (
+    taskId: string,
+    prompt: string,
+    images?: PromptImage[],
+    options?: { voice?: boolean; focusedTaskId?: string; openTaskIds?: string[] }
+  ) =>
+    post<BoardTask>(
+      `/api/tasks/${taskId}/prompt`,
+      options?.voice
+        ? { prompt, images, voice: true, focusedTaskId: options.focusedTaskId, openTaskIds: options.openTaskIds }
+        : { prompt, images }
+    ),
 
   stopTask: (taskId: string) => post<BoardTask>(`/api/tasks/${taskId}/stop`),
 

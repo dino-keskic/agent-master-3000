@@ -31,6 +31,7 @@ import { LOCATION_KEYS, LocationKey, LocationSource } from './report.js';
 
 export interface BoardConfig {
   dataDir?: string;
+  worktreesDir?: string;
   opencodeBin?: string;
   opencodeConfigDir?: string;
   opencodeDb?: string;
@@ -69,6 +70,7 @@ export interface Discovered {
 /** Variables that set a location outright, first match wins. */
 const ENV_VARS: Record<LocationKey, readonly string[]> = {
   dataDir: ['AGENT_MASTER_DATA_DIR'],
+  worktreesDir: ['AGENT_MASTER_WORKTREES_DIR'],
   opencodeBin: ['OPENCODE_BIN'],
   opencodeConfigDir: ['OPENCODE_CONFIG_DIR'],
   opencodeDb: ['OPENCODE_DB'],
@@ -141,6 +143,23 @@ export function resolveDataDir(input: DataDirInput): string {
   return path.join(xdgDirs(env, home).data, 'agent-master-3000');
 }
 
+/**
+ * Where new git worktrees are created: `AGENT_MASTER_WORKTREES_DIR` if set
+ * (relative to the cwd); the setup file's choice; otherwise under the user's
+ * data directory (`~/.local/share/agent-master-3000/worktrees` on Unix,
+ * `%LOCALAPPDATA%\agent-master-3000\worktrees` on Windows). Never under `./data`
+ * in dev checkouts so worktrees always stay outside the source repo.
+ */
+export function resolveWorktreesDir(input: DataDirInput): string {
+  const { env, cwd, home, platform, configured } = input;
+  if (env.AGENT_MASTER_WORKTREES_DIR) return path.resolve(cwd, env.AGENT_MASTER_WORKTREES_DIR);
+  if (configured) return configured;
+  if (platform === 'win32') {
+    return path.join(env.LOCALAPPDATA || path.join(home, 'AppData', 'Local'), 'agent-master-3000', 'worktrees');
+  }
+  return path.join(xdgDirs(env, home).data, 'agent-master-3000', 'worktrees');
+}
+
 function fromEnv(key: LocationKey, env: NodeJS.ProcessEnv): ResolvedLocation | undefined {
   for (const name of ENV_VARS[key]) {
     const value = env[name];
@@ -163,8 +182,10 @@ export function resolveLocations(config: BoardConfig, ctx: PathContext, found: D
   };
 
   const dataDefault = resolveDataDir({ ...ctx, configured: undefined });
+  const worktreesDefault = resolveWorktreesDir({ ...ctx, configured: undefined });
   const locations: Locations = {
     dataDir: pick('dataDir', () => ({ value: dataDefault, source: 'default' })),
+    worktreesDir: pick('worktreesDir', () => ({ value: worktreesDefault, source: 'default' })),
     opencodeBin: pick('opencodeBin', () =>
       found.bin ? { value: found.bin, source: 'detected' } : { value: 'opencode', source: 'default' }
     ),
@@ -186,6 +207,8 @@ export function resolveLocations(config: BoardConfig, ctx: PathContext, found: D
   // the variable: the board's own from its cwd, OpenCode's DB from its data folder.
   const dataEnv = locations.dataDir;
   if (dataEnv.source === 'env') dataEnv.value = path.resolve(ctx.cwd, dataEnv.value);
+  const wtEnv = locations.worktreesDir;
+  if (wtEnv.source === 'env') wtEnv.value = path.resolve(ctx.cwd, wtEnv.value);
   const db = locations.opencodeDb;
   if (db.source === 'env' && db.value !== ':memory:' && !path.isAbsolute(db.value)) {
     db.value = path.join(opencodeDataDir(ocEnv, home), db.value);

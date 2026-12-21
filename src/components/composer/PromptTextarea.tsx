@@ -1,5 +1,5 @@
 import React, { useRef } from 'react';
-import { ComposerMenuEntry } from '../../../shared/composer/menu';
+import { ComposerMenuEntry, composerMenuKeyAction } from '../../../shared/composer/menu';
 import { promptHighlights } from '../../../shared/composer/promptHighlights';
 import { ComposerMenu } from './useComposerMenu';
 import { PromptField } from './usePromptField';
@@ -24,6 +24,7 @@ interface PromptTextareaProps {
   attachRef: (node: HTMLTextAreaElement | null) => void;
   field: PromptField;
   menu: ComposerMenu;
+  menuId?: string;
   onPick: (entry: ComposerMenuEntry) => void;
   /** ⌘Enter. Ignored when there is nothing to send. */
   onSend: () => void;
@@ -38,36 +39,39 @@ export const PromptTextarea: React.FC<PromptTextareaProps> = ({
   attachRef,
   field,
   menu,
+  menuId,
   onPick,
   onSend,
   onPaste
 }) => {
   const backdrop = useRef<HTMLDivElement>(null);
+  const activeEntry = menu.active >= 0 ? menu.entries[menu.active] : undefined;
   const pickActive = () => {
-    const entry = menu.entries[menu.active] || menu.entries[0];
-    if (entry) onPick(entry);
+    if (activeEntry) onPick(activeEntry);
   };
 
   const handleMenuKey = (e: React.KeyboardEvent<HTMLTextAreaElement>): boolean => {
-    if (!menu.open) return false;
-    if (e.key === 'Escape') {
-      menu.dismiss();
-      return true;
-    }
-    if (menu.entries.length === 0) return false;
-    if (e.key === 'ArrowDown') {
-      menu.moveBy(1);
-      return true;
-    }
-    if (e.key === 'ArrowUp') {
-      menu.moveBy(-1);
-      return true;
-    }
-    if (e.key === 'Enter' || e.key === 'Tab') {
-      pickActive();
-      return true;
-    }
-    return false;
+    const action = composerMenuKeyAction(
+      {
+        key: e.key,
+        ctrlKey: e.ctrlKey,
+        metaKey: e.metaKey,
+        altKey: e.altKey,
+        shiftKey: e.shiftKey,
+        isComposing: e.nativeEvent.isComposing
+      },
+      {
+        open: menu.open,
+        hasEntries: menu.entries.length > 0,
+        hasActive: Boolean(activeEntry)
+      }
+    );
+    if (!action) return false;
+    if (action === 'dismiss') menu.dismiss();
+    else if (action === 'next') menu.moveBy(1);
+    else if (action === 'prev') menu.moveBy(-1);
+    else if (action === 'pick') pickActive();
+    return true;
   };
 
   return (
@@ -75,6 +79,11 @@ export const PromptTextarea: React.FC<PromptTextareaProps> = ({
       <Backdrop ref={backdrop} text={value} />
       <textarea
         ref={attachRef}
+        data-mantine-stop-propagation={menu.open ? 'true' : undefined}
+        aria-autocomplete="list"
+        aria-expanded={menu.open}
+        aria-controls={menu.open ? menuId : undefined}
+        aria-activedescendant={menu.open && menuId && menu.active >= 0 ? `${menuId}-option-${menu.active}` : undefined}
         placeholder={`${placeholder}  / for commands and skills, @ for files, tickets and PRs`}
         value={value}
         onChange={(e) => {
@@ -90,6 +99,7 @@ export const PromptTextarea: React.FC<PromptTextareaProps> = ({
         onKeyDown={(e) => {
           if (handleMenuKey(e)) {
             e.preventDefault();
+            e.stopPropagation();
             return;
           }
           if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {

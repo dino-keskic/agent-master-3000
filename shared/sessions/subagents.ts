@@ -136,3 +136,22 @@ export function keepSubagentInView(node: SubagentSession, activeSessionId: strin
   if (activeSessionId && findSubagent([node], activeSessionId)) return true;
   return runningSubagentCount([node]) > 0;
 }
+
+/**
+ * Whether the subagent transcript currently on screen can still receive new
+ * rows in OpenCode's DB. Used to poll its history while active instead of
+ * freezing on the opening prompt.
+ */
+export function isSubagentTranscriptLive(
+  subagents: Record<string, SubagentSession[]>,
+  sessionId: string | undefined,
+  isSubagentView: boolean,
+  taskRunning: boolean
+): boolean {
+  if (!isSubagentView || !sessionId) return false;
+  for (const tree of Object.values(subagents)) {
+    const node = findSubagent(tree, sessionId);
+    if (node) return Boolean(node.running);
+  }
+  return taskRunning;
+}

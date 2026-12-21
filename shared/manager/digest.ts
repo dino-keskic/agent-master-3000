@@ -11,7 +11,8 @@
 import { findColumn } from '../board/columns.js';
 import { clipText } from '../sessions/list.js';
 import { liveTaskSessions } from '../task/sessions.js';
-import { BoardColumn, BoardTask, PendingRequest, TaskLogItem, TaskLogType } from '../types.js';
+import { BoardColumn, BoardTask, PendingQuestion, PendingRequest, TaskLogItem, TaskLogType } from '../types.js';
+import { isVoiceIgnoreReply } from '../voice/voicePrompt.js';
 import { isManagerTask } from './identity.js';
 
 /** Where a task sits in the manager's triage, most urgent first. */
@@ -29,6 +30,8 @@ export interface TaskDigest {
   blockedOn?: string;
   /** The choices a blocked agent offered, when it offered any. */
   options?: string[];
+  /** Pending question schema so the manager can read fields aloud and answer via MCP. */
+  question?: PendingQuestion;
   error?: string;
   lastAgent?: string;
   lastUser?: string;
@@ -111,6 +114,7 @@ export function digestTask(task: BoardTask, columns: BoardColumn[]): TaskDigest 
     attention: attentionOf(task),
     blockedOn: described?.blockedOn,
     options: described?.options,
+    ...(request?.type === 'question' ? { question: request } : {}),
     error: clipText(task.error, LINE_CHARS),
     lastAgent: clipText(task.lastMessage, LINE_CHARS),
     lastUser: clipText(task.lastUserMessage, LINE_CHARS),
@@ -157,6 +161,7 @@ export function recentTurns(logs: TaskLogItem[] | undefined, limit: number): Dig
   for (let i = (logs?.length || 0) - 1; i >= 0 && turns.length < limit; i--) {
     const log = logs![i];
     if (!log) continue;
+    if (log.type === 'agent_say' && isVoiceIgnoreReply(log.text || '')) continue;
     const who = TURN_TYPES[log.type];
     const text = clipText(log.text, DETAIL_CHARS);
     if (who && text) turns.push({ who, at: log.timestamp, text });

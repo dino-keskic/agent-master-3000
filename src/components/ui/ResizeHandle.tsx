@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 
 interface ResizeHandleProps {
   label: string;
@@ -34,18 +34,29 @@ export const ResizeHandle: React.FC<ResizeHandleProps> = ({
   const [dragging, setDragging] = useState(false);
   const startX = useRef<number | null>(null);
 
-  const finishDrag = (el: HTMLDivElement, pointerId: number) => {
+  const finishDrag = (el?: HTMLDivElement, pointerId?: number) => {
     if (startX.current === null) return;
     startX.current = null;
     setDragging(false);
     document.body.style.userSelect = '';
     document.body.style.cursor = '';
-    try {
-      if (el.hasPointerCapture(pointerId)) el.releasePointerCapture(pointerId);
-    } catch {
-      // Capture may already have been released.
+    if (el && pointerId !== undefined) {
+      try {
+        if (el.hasPointerCapture(pointerId)) el.releasePointerCapture(pointerId);
+      } catch {
+        // Capture may already have been released.
+      }
     }
   };
+
+  useEffect(() => {
+    return () => {
+      if (startX.current === null) return;
+      startX.current = null;
+      document.body.style.userSelect = '';
+      document.body.style.cursor = '';
+    };
+  }, []);
 
   return (
     <div
@@ -86,6 +97,7 @@ export const ResizeHandle: React.FC<ResizeHandleProps> = ({
       }}
       onPointerUp={(e) => finishDrag(e.currentTarget, e.pointerId)}
       onPointerCancel={(e) => finishDrag(e.currentTarget, e.pointerId)}
+      onLostPointerCapture={(e) => finishDrag(e.currentTarget, e.pointerId)}
       className={`group relative w-px shrink-0 cursor-col-resize select-none bg-line focus:outline-none ${className}`}
     >
       {/* Wider invisible hit zone centered on the 1px divider so grabbing it feels effortless. */}

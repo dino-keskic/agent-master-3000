@@ -52,6 +52,8 @@ export interface TaskDiffView {
   pickScope: (scope: DiffScope) => void;
   /** Null until the first read lands; one entry per folder after that. */
   workspaces: WorkspaceDiff[] | null;
+  /** Incremented whenever a diff fetch succeeds, to bust image preview caches. */
+  revision: number;
   loading: boolean;
   reload: () => void;
   isCollapsed: (cwd: string, path: string) => boolean;
@@ -71,6 +73,7 @@ export function useTaskDiff(
 ): TaskDiffView {
   const [scope, setScope] = useState<DiffScope>(readDiffScope);
   const [workspaces, setWorkspaces] = useState<WorkspaceDiff[] | null>(null);
+  const [revision, setRevision] = useState(0);
   const [loading, setLoading] = useState(true);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const userPickedScope = useRef(false);
@@ -95,6 +98,7 @@ export function useTaskDiff(
     try {
       const next = await api.getDiff(taskId, scope, sessionId);
       setWorkspaces(next.workspaces);
+      setRevision((n) => n + 1);
       const current = commentsRef.current;
       const commented = new Set(
         current.map((comment) => fileKey(comment.cwd || '', comment.path))
@@ -156,6 +160,7 @@ export function useTaskDiff(
   return {
     scope,
     workspaces,
+    revision,
     loading,
     pickScope: (value) => {
       userPickedScope.current = true;

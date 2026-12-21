@@ -15,6 +15,7 @@ import {
   parseImageDataUrl,
   promptBlocks,
   sameImages,
+  selectPastedAttachments,
   videoExtensionForName,
   videoUrl
 } from '../../../shared/composer/promptImages.js';
@@ -133,4 +134,24 @@ test('two turns match only when they carry the same pictures in the same order',
 test('counts images the way a sentence would', () => {
   assert.strictEqual(imageCountLabel([image('a')]), '1 image');
   assert.strictEqual(imageCountLabel([image('a'), image('b')]), '2 images');
+});
+
+test('selectPastedAttachments attaches screenshots and Finder media copies, but lets rich text paste as text', () => {
+  const png = { name: 'image.png', type: 'image/png' };
+  const finderPng = { name: 'screenshot.png', type: 'image/png' };
+  const video = { name: 'clip.mov', type: 'video/quicktime' };
+  const pdf = { name: 'spec.pdf', type: 'application/pdf' };
+
+  // Plain screenshot or right-click Copy Image has no plain text.
+  assert.deepStrictEqual(selectPastedAttachments([png], ''), [png]);
+  // Finder copy of an image or video puts the filename in text/plain.
+  assert.deepStrictEqual(selectPastedAttachments([finderPng], 'screenshot.png'), [finderPng]);
+  assert.deepStrictEqual(selectPastedAttachments([video], 'clip.mov'), [video]);
+  // Rich text copied from Notes/Excel/Word/Slack often includes a rendered image alongside text/plain.
+  assert.deepStrictEqual(selectPastedAttachments([png], 'Hello from spreadsheet'), []);
+  // Non-image file alongside plain text pastes the text rather than swallowing it into an error.
+  assert.deepStrictEqual(selectPastedAttachments([pdf], 'spec.pdf'), []);
+  // Non-image file with no plain text is still forwarded so the composer can explain why it was refused.
+  assert.deepStrictEqual(selectPastedAttachments([pdf], ''), [pdf]);
+  assert.deepStrictEqual(selectPastedAttachments([], 'plain text'), []);
 });

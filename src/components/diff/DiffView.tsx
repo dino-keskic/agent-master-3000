@@ -113,7 +113,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
 
             {!nothingAnywhere && (
               <Text size="xs" c="dimmed" px="xs" pb="xs">
-                Click a line number to comment.
+                Click a line number or an image to comment.
                 {index.length > 0 && (
                   <>
                     {' '}Type <span className="font-mono text-ink">/address comments</span> in the composer to send
@@ -142,6 +142,9 @@ export const DiffView: React.FC<DiffViewProps> = ({
             {workspaces.map((workspace) => (
               <WorkspaceSection
                 key={workspace.cwd}
+                taskId={taskId}
+                scope={view.scope}
+                revision={view.revision}
                 workspace={workspace}
                 comments={commentsInWorkspace(comments, workspace.cwd)}
                 alone={alone}
@@ -150,6 +153,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
                 onOpenFile={onOpenFile}
                 drafts={drafts}
                 threads={threadControls}
+                onJumpToComment={jumpTo}
                 emptyLabel={emptyLabel(workspace.baseRef)}
               />
             ))}

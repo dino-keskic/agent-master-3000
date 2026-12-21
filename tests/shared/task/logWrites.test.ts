@@ -66,3 +66,62 @@ test('an answer an older board cut short is restored when it is read again', () 
   mergeLogsIntoTask(t, [{ id: 'a', timestamp: 1, type: 'agent_say', title: 'Agent', text: long }]);
   assert.strictEqual(t.logs[0]?.text, long);
 });
+
+test('applyLogToTask records turnLastMessage for real replies and clears partial prefixes on VOICE_IGNORE_SENTINEL', () => {
+  const t = task({
+    logs: [say('old', 100, 'Prior real reply')],
+    lastMessage: 'Prior real reply',
+    sessions: [link({ sessionId: 'ses_1', lastMessage: 'Prior real reply' })]
+  });
+
+  applyLogToTask(t, say('ign', 200, '[[AM'));
+  assert.strictEqual(t.turnLastMessage, '[[AM');
+
+  applyLogToTask(t, say('ign', 201, '[[AM3000_NO_REPLY]]'));
+  assert.strictEqual(t.turnLastMessage, undefined);
+  assert.strictEqual(t.lastMessage, 'Prior real reply');
+  assert.strictEqual(t.sessions?.[0]?.turnLastMessage, undefined);
+  assert.strictEqual(t.sessions?.[0]?.lastMessage, 'Prior real reply');
+});
+
+test('mergeLogsIntoTask marks only newer CLI replies as turnLastMessage, not backfilled older logs', () => {
+  const t = task({
+    logs: [say('mid', 50_000, 'Middle reply')],
+    sessions: [link({ sessionId: 'ses_1' })]
+  });
+  mergeLogsIntoTask(t, [say('ancient', 10_000, 'Old trimmed reply')]);
+  assert.strictEqual(t.turnLastMessage, undefined);
+
+  mergeLogsIntoTask(t, [say('fresh', 60_000, 'Fresh CLI answer')]);
+  assert.strictEqual(t.turnLastMessage, 'Fresh CLI answer');
+  assert.strictEqual(t.sessions?.[0]?.turnLastMessage, 'Fresh CLI answer');
+});
+
+test('DCP-wrapped ignore replies and DCP-only blocks do not overwrite previews; real replies strip DCP tags', () => {
+  const t = task({
+    logs: [say('old', 100, 'Prior real reply')],
+    lastMessage: 'Prior real reply',
+    sessions: [link({ sessionId: 'ses_1', lastMessage: 'Prior real reply' })]
+  });
+
+  applyLogToTask(
+    t,
+    say('ign-dcp', 200, '[[AM3000_NO_REPLY]]\n\n<dcp-system-reminder>Compress context.</dcp-system-reminder>\n@113@')
+  );
+  assert.strictEqual(t.turnLastMessage, undefined);
+  assert.strictEqual(t.lastMessage, 'Prior real reply');
+
+  applyLogToTask(
+    t,
+    say('only-dcp', 210, '<dcp-system-reminder>Compress context.</dcp-system-reminder>\n@114@')
+  );
+  assert.strictEqual(t.turnLastMessage, undefined);
+  assert.strictEqual(t.lastMessage, 'Prior real reply');
+
+  applyLogToTask(
+    t,
+    say('real-dcp', 220, 'Tests passed.\n\n<dcp-system-reminder>Compress context.</dcp-system-reminder>\n@115@')
+  );
+  assert.strictEqual(t.turnLastMessage, 'Tests passed.');
+  assert.strictEqual(t.lastMessage, 'Tests passed.');
+});

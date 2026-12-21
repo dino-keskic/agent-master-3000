@@ -5,7 +5,7 @@ import reactRefresh from 'eslint-plugin-react-refresh';
 
 export default tseslint.config(
   {
-    ignores: ['dist', 'dist-server', 'dist-desktop', 'release', 'node_modules', 'data', 'coverage', 'scratch', '.claude']
+    ignores: ['dist', 'dist-server', 'dist-desktop', 'release', 'node_modules', 'data', 'coverage', 'scratch', '.claude', '.worktrees', '.playwright-cli']
   },
 
   js.configs.recommended,

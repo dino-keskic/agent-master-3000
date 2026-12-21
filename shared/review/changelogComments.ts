@@ -8,8 +8,9 @@
  * them for the top of the tab, and `changelogWrites.ts` puts them on the task.
  */
 
-import { ChangelogAuthor, ChangelogComment, ChangelogReply } from '../types.js';
+import { ChangelogAuthor, ChangelogComment, ChangelogReply, ImageCommentPin } from '../types.js';
 import { DiffFile, DiffLine } from '../git/diff.js';
+import { formatImagePin, normalizeImagePin } from '../git/imageDiff.js';
 
 export const MAX_COMMENT_BODY = 8_000;
 export const MAX_COMMENT_SNIPPET = 500;
@@ -32,6 +33,9 @@ export function commentRowId(commentId: string): string {
 }
 
 export function commentLocation(comment: ChangelogComment): string {
+  if (comment.imagePin) {
+    return `${comment.path} (${formatImagePin(comment.imagePin)})`;
+  }
   if (comment.side === 'file' || (comment.newLine == null && comment.oldLine == null)) {
     return comment.path;
   }
@@ -56,6 +60,18 @@ export function commentsOnLine(
 
 export function commentsOnFile(comments: ChangelogComment[], path: string): ChangelogComment[] {
   return comments.filter((comment) => comment.path === path && comment.side === 'file');
+}
+
+/** 1-based badge numbers for pinned image comments on one file, in thread order. */
+export function imagePinNumbers(comments: ChangelogComment[], path: string): Map<string, number> {
+  const numbers = new Map<string, number>();
+  let next = 1;
+  for (const comment of commentsOnFile(comments, path)) {
+    if (comment.imagePin) {
+      numbers.set(comment.id, next++);
+    }
+  }
+  return numbers;
 }
 
 /**
@@ -103,6 +119,7 @@ export interface NewChangelogComment {
   newLine?: number;
   oldLine?: number;
   side: ChangelogComment['side'];
+  imagePin?: ImageCommentPin;
   snippet?: string;
   body: string;
 }
@@ -116,13 +133,15 @@ export function buildChangelogComment(
   const body = clipCommentBody(input.body);
   if (!path || !body) return null;
   const cwd = (input.cwd || '').replace(/\/+$/, '').trim();
+  const imagePin = normalizeImagePin(input.imagePin);
   return {
     id,
     path,
     cwd: cwd || undefined,
     newLine: input.newLine,
     oldLine: input.oldLine,
-    side: input.side,
+    side: imagePin ? 'file' : input.side,
+    ...(imagePin ? { imagePin } : {}),
     snippet: (input.snippet || '').slice(0, MAX_COMMENT_SNIPPET),
     body,
     author: 'user',

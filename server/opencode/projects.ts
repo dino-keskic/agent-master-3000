@@ -2,9 +2,10 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import fs from 'fs';
 import { DatabaseSync } from 'node:sqlite';
-import { parseGitPorcelain } from '../../shared/git/worktree.js';
+import { isWorktreeOfRepo, parseGitPorcelain, worktreeNameFromPath } from '../../shared/git/worktree.js';
 import { projectForFolder } from '../../shared/board/projectPaths.js';
 import { mapLimit } from '../../shared/mapLimit.js';
+import { worktreesDir } from '../setup/locations.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -16,23 +17,12 @@ const execFileAsync = promisify(execFile);
 const PROBE_CONCURRENCY = 3;
 
 export function worktreeLabel(cwd: string, projectRoot?: string): string | undefined {
-  if (!cwd) return undefined;
-  const normalized = cwd.replace(/\/+$/, '');
-  const root = projectRoot?.replace(/\/+$/, '');
-  if (root && (normalized === root)) return undefined;
-
-  const sibling = /\.worktrees\/([^/]+)$/.exec(normalized);
-  if (sibling) return sibling[1];
-
-  const oc = /\/opencode\/worktree\/[^/]+\/([^/]+)$/.exec(normalized);
-  if (oc) return oc[1];
-
-  return undefined;
+  return worktreeNameFromPath(cwd, projectRoot, worktreesDir());
 }
 
 /** The board project a folder belongs to, by name. */
 export function matchProjectName(cwd: string, projects: { name: string; path: string }[]): string | undefined {
-  return projectForFolder(cwd, projects)?.name;
+  return projectForFolder(cwd, projects, worktreesDir())?.name;
 }
 
 export interface CwdProbe {
@@ -102,6 +92,16 @@ export function findProject(db: DatabaseSync, cwd: string): { id: string; worktr
       | { id: string; worktree: string }
       | undefined;
     if (byId) return byId;
+  }
+
+  const baseDir = worktreesDir();
+  if (worktreeLabel(cwd)) {
+    const all = db.prepare("SELECT id, worktree FROM project WHERE worktree != '/'").all() as Array<{
+      id: string;
+      worktree: string;
+    }>;
+    const matched = all.find((row) => isWorktreeOfRepo(cwd, row.worktree, baseDir));
+    if (matched) return matched;
   }
 
   return undefined;

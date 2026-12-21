@@ -7,6 +7,7 @@ import {
   projectForFolder,
   projectOwning
 } from '../../../shared/board/projectPaths.js';
+import { worktreePath } from '../../../shared/git/worktree.js';
 
 const projects = [
   { id: 'p1', name: 'agent-master-3000', path: '/code/agent-master-3000' },
@@ -27,9 +28,14 @@ test('a folder is in a project when it is the root or under it', () => {
   assert.ok(!folderInProject('/code', '/code/agent-master-3000'));
 });
 
-test("a project's sibling worktrees count as the project", () => {
-  // Where a checkout made for the project lands, next to the repo rather than in it.
+test("a project's sibling, in-repo and central worktrees count as the project", () => {
+  // Legacy sibling and in-repo layouts, plus the central worktrees directory.
   assert.ok(folderInProject('/code/agent-master-3000.worktrees/feature-x', '/code/agent-master-3000'));
+  assert.ok(folderInProject('/code/agent-master-3000/.worktrees/feature-x', '/code/agent-master-3000'));
+  const wtRoot = '/home/me/.local/share/agent-master-3000/worktrees';
+  const central = worktreePath(wtRoot, '/code/web-app', 'web-1234');
+  assert.ok(folderInProject(central, '/code/web-app', wtRoot));
+  assert.strictEqual(projectForFolder(central, projects)?.id, 'p2');
 });
 
 test('an empty folder or project path is nobody', () => {

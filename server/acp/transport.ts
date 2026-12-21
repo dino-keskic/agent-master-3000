@@ -28,6 +28,33 @@ const MAX_RESTART_DELAY_MS = 60000;
  */
 const STDERR_DRAIN_MS = 200;
 
+interface JsonRpcErrorPayload {
+  code?: number;
+  message?: string;
+  data?: unknown;
+}
+
+function extractErrorDetail(data: unknown): string | undefined {
+  if (typeof data === 'string') return data.trim() || undefined;
+  if (!data || typeof data !== 'object') return undefined;
+  const obj = data as Record<string, unknown>;
+  for (const key of ['message', 'error', 'detail', 'details']) {
+    const val = obj[key];
+    if (typeof val === 'string' && val.trim()) return val.trim();
+  }
+  return undefined;
+}
+
+/** Build a clear error message from a JSON-RPC error payload, keeping non-duplicate `data` detail. */
+export function formatJsonRpcError(error: JsonRpcErrorPayload): { message: string; detail?: string } {
+  const base = error.message?.trim() || 'JSON-RPC Error';
+  const detail = extractErrorDetail(error.data);
+  if (!detail || base.toLowerCase().includes(detail.toLowerCase())) {
+    return { message: base };
+  }
+  return { message: `${base} (${detail})`, detail };
+}
+
 /** The wait before the `failures`th retry in a row: doubling, to a ceiling. */
 function retryDelay(failures: number): number {
   return Math.min(RESTART_DELAY_MS * 2 ** Math.max(0, failures - 1), MAX_RESTART_DELAY_MS);
@@ -437,13 +464,20 @@ export class AcpTransport {
     }
   }
 
-  private settle(id: JsonRpcId, error: { message?: string } | undefined, result: unknown): void {
+  private settle(id: JsonRpcId, error: JsonRpcErrorPayload | undefined, result: unknown): void {
     const call = this.pending.get(id);
     if (!call) return;
     this.pending.delete(id);
     if (call.timer) clearTimeout(call.timer);
-    if (error) call.reject(new Error(error.message || 'JSON-RPC Error'));
-    else call.resolve(result);
+    if (error) {
+      const formatted = formatJsonRpcError(error);
+      if (error.data !== undefined) {
+        console.warn(`[ACP] JSON-RPC error (${error.code ?? 'unknown'}): ${error.message || 'JSON-RPC Error'}`, error.data);
+      }
+      call.reject(new Error(formatted.message));
+    } else {
+      call.resolve(result);
+    }
   }
 
   private failAllPending(reason: string): void {

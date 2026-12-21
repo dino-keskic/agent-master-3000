@@ -10,9 +10,9 @@
  */
 
 import { SubagentSession } from '../sessions/types.js';
-import { BoardTask, TaskLogItem, TaskRunState } from '../types.js';
+import { BoardTask, PendingRequest, TaskLogItem, TaskRunState } from '../types.js';
 import { findSubagent, SubagentCaller, subagentCaller, subagentLabel } from '../sessions/subagents.js';
-import { isSessionBusy, sessionOriginLabel, TaskSessionView, taskSessionViews } from './sessions.js';
+import { isSessionBusy, sessionOriginLabel, sessionPendingRequest, TaskSessionView, taskSessionViews } from './sessions.js';
 
 export interface ViewedSession {
   /** Every linked session of the task, in display order. */
@@ -29,10 +29,14 @@ export interface ViewedSession {
   /** The run state to show: a subagent transcript is always read-only history. */
   runState: TaskRunState;
   busy: boolean;
+  /** Pending request belonging to the viewed session, if any. */
+  pendingRequest?: PendingRequest;
   /** True when the view is not the session a plain follow-up would go to. */
   isSideSession: boolean;
   /** Sessions of this task, other than this one, that are still working. */
   otherBusyCount: number;
+  /** Another session of this task waiting for user input, if not on screen. */
+  otherAwaiting?: TaskSessionView;
 }
 
 export function resolveViewedSession(
@@ -54,6 +58,14 @@ export function resolveViewedSession(
   const tree = rootId ? subagents[rootId] || [] : [];
 
   const runState = isSubagentView ? 'idle' : (viewed?.runState ?? task.runState);
+  const pendingRequest = isSubagentView
+    ? undefined
+    : viewed
+      ? sessionPendingRequest(task, viewed)
+      : task.pendingRequest;
+  const otherAwaiting = sessions.find(
+    (s) => s.sessionId !== activeSessionId && s.runState === 'awaiting_input'
+  );
   return {
     sessions,
     viewed,
@@ -69,10 +81,12 @@ export function resolveViewedSession(
       : undefined,
     runState,
     busy: isSessionBusy(runState),
+    pendingRequest,
     isSideSession: !!activeSessionId && activeSessionId !== task.sessionId,
     otherBusyCount: sessions.filter(
       (s) => s.sessionId !== activeSessionId && isSessionBusy(s.runState)
-    ).length
+    ).length,
+    otherAwaiting
   };
 }
 
@@ -120,4 +134,13 @@ export function sessionTabLabel(view: ViewedSession): string {
  */
 export function shouldShowReturnBanner(view: ViewedSession): boolean {
   return view.isSideSession && !view.isSubagentView && !!view.viewed?.archivedAt;
+}
+
+/** Whether the folder the viewed session runs in is known to be missing. */
+export function viewedFolderGone(
+  task: Pick<BoardTask, 'cwdExists'>,
+  view: Pick<ViewedSession, 'viewed'>
+): boolean {
+  if (view.viewed?.cwd) return view.viewed.cwdExists === false;
+  return task.cwdExists === false;
 }

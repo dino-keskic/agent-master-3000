@@ -45,3 +45,18 @@ test('a prompt names folders only when the notes are spread across them', () => 
   // One folder is the ordinary case: the agent is already working in it.
   assert.match(formatAddressCommentsPrompt([api]), /### src\/index\.ts:12 · `a`/);
 });
+
+test('image pin notes include pin coordinates in the prompt', () => {
+  const pinned = comment({
+    id: 'img-1',
+    path: 'assets/hero.png',
+    side: 'file',
+    newLine: undefined,
+    imagePin: { x: 0.42, y: 0.18, version: 'after' },
+    snippet: '',
+    body: 'align the badge'
+  });
+  const prompt = formatAddressCommentsPrompt([pinned]);
+  assert.match(prompt, /### assets\/hero\.png \(after, 42%, 18%\) · `img-1`/);
+  assert.match(prompt, /You: align the badge/);
+});

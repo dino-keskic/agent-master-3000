@@ -11,6 +11,7 @@ import { listWorktrees } from '../git/worktree.js';
 import { IdParams, SessionParams, route } from '../http/app.js';
 import { resolveWithinRoots } from '../app/openExternal.js';
 import { BoardPublisher } from '../live/publisher.js';
+import { noteDirectoryExists } from '../opencode/hydrate.js';
 import { taskStore } from '../board/taskStore.js';
 import { RouteContext } from './context.js';
 
@@ -193,6 +194,9 @@ export function registerProjectMoveRoutes(app: Express, { publisher, orchestrato
     const logsBefore = task.logs.length;
     const moved = taskStore.moveTaskToProject(task.id, target.target);
     if (!moved) return res.status(404).json({ error: 'Task not found' });
+    if (moved.cwd && (target.target?.cwd || target.target?.project)) {
+      noteDirectoryExists(moved.cwd);
+    }
     res.json(publishWithLog(publisher, moved, logsBefore));
   }));
 
@@ -216,6 +220,8 @@ export function registerProjectMoveRoutes(app: Express, { publisher, orchestrato
       turnInFlight: orchestrator.isTurnBusy(id, session.sessionId)
     });
     if (!moved) return res.status(404).json({ error: 'Task not found' });
+    const verifiedDir = target.target?.cwd || target.target?.project?.path || '';
+    if (verifiedDir) noteDirectoryExists(verifiedDir);
     res.json(publishWithLog(publisher, moved, logsBefore, session.sessionId));
   }));
 }

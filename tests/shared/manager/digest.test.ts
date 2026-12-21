@@ -71,8 +71,9 @@ test('recent turns keep what was said and drop tool calls and thinking', () => {
     log('thought', 'hmm', 2),
     log('tool_call', 'bash', 3),
     log('agent_say', 'fixed', 4),
-    log('error', 'tests failed', 5),
-    log('user_say', 'again', 6)
+    log('agent_say', '[[AM3000_NO_REPLY]]', 5),
+    log('error', 'tests failed', 6),
+    log('user_say', 'again', 7)
   ];
   assert.deepStrictEqual(recentTurns(logs, 3).map((t) => [t.who, t.text]), [
     ['agent', 'fixed'],

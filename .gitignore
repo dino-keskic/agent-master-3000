@@ -27,3 +27,7 @@ Thumbs.db
 
 # Docker sandbox scratch state
 sandbox/state/
+
+# Python bytecode
+__pycache__/
+*.py[cod]

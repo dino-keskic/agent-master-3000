@@ -12,6 +12,8 @@ interface ChangelogCommentThreadProps {
   comment: ChangelogComment;
   /** Set where the thread is not already sitting under the line it is about. */
   showAnchor?: boolean;
+  /** 1-based badge number when the thread is pinned to an image spot. */
+  pinNumber?: number;
   /** The note the index just jumped to; it flashes so it can be spotted. */
   focusedId?: string | null;
   onReply: (commentId: string, body: string) => void | Promise<void>;
@@ -27,6 +29,7 @@ interface ChangelogCommentThreadProps {
 export const ChangelogCommentThread: React.FC<ChangelogCommentThreadProps> = ({
   comment,
   showAnchor = false,
+  pinNumber,
   focusedId,
   onReply,
   onResolve,
@@ -51,6 +54,7 @@ export const ChangelogCommentThread: React.FC<ChangelogCommentThreadProps> = ({
         thread={thread}
         resolved={resolved}
         showAnchor={showAnchor}
+        pinNumber={pinNumber}
         onResolve={onResolve}
       />
 

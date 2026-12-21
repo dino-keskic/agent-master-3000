@@ -5,7 +5,8 @@ import { installV2Views, isV2Schema } from '../../../server/opencode/schemaV2.js
 import { closeReadDb } from '../../../server/opencode/db.js';
 import { loadSessionHistory } from '../../../server/opencode/history.js';
 import { getOpenCodeSession, listOpenCodeSessions } from '../../../server/opencode/sessionList.js';
-import { activeRootSessionIds } from '../../../server/opencode/liveTurns.js';
+import { activeRootSessionIds, activeSessionIds } from '../../../server/opencode/liveTurns.js';
+import { forkableMessageId } from '../../../shared/transcript/forkPoint.js';
 import { findRootSessionId, listChildSessionIds, listChildSessions } from '../../../server/opencode/subagents.js';
 import { cloneOpenCodeSession } from '../../../server/opencode/clone.js';
 import { boardSpend } from '../../../server/opencode/spend.js';
@@ -193,6 +194,41 @@ test('OpenCode 2 database', async (t) => {
 
     assert.strictEqual(cloneOpenCodeSession(ROOT, 'Bad anchor', { upToMessageId: 'msg_missing' }), null);
   });
+
+  await t.test('structured V2 tool errors expose state.error.message', () => {
+    const db = new DatabaseSync(file);
+    db.prepare(
+      `INSERT INTO session_message (id, session_id, type, seq, time_created, time_updated, data) VALUES (?, ?, 'assistant', 99, ?, ?, ?)`
+    ).run(
+      'msg_v2_tool_err',
+      ROOT,
+      V2_NOW,
+      V2_NOW,
+      JSON.stringify({
+        agent: 'build',
+        model: { id: 'm', providerID: 'stub' },
+        content: [
+          {
+            type: 'tool',
+            id: 'call_err',
+            name: 'shell',
+            state: {
+              status: 'error',
+              input: { command: 'false' },
+              error: { type: 'tool.execution', message: 'command failed cleanly' }
+            },
+            time: { created: V2_NOW, completed: V2_NOW }
+          }
+        ]
+      })
+    );
+    db.close();
+    closeReadDb();
+    const history = loadSessionHistory(ROOT);
+    const errCall = history.logs.find((log) => log.toolCall?.toolCallId === 'call_err');
+    assert.strictEqual(errCall?.toolCall?.status, 'failed');
+    assert.strictEqual(errCall?.toolCall?.output, 'command failed cleanly');
+  });
 });
 
 test('on OpenCode 2 a tool still running in an earlier answer keeps the session live', () => {
@@ -232,4 +268,302 @@ test('on OpenCode 2 a tool left running behind a finished answer is not live', (
   } finally {
     closeReadDb();
   }
+});
+
+function createSessionPartTable(db: DatabaseSync): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS session_part (
+      message_id TEXT NOT NULL,
+      session_id TEXT NOT NULL,
+      ordinal INTEGER NOT NULL,
+      type TEXT NOT NULL,
+      call_id TEXT,
+      time_created INTEGER NOT NULL,
+      time_updated INTEGER NOT NULL,
+      data TEXT NOT NULL,
+      PRIMARY KEY (message_id, ordinal)
+    );
+    CREATE INDEX IF NOT EXISTS session_part_session_message_idx ON session_part (session_id, message_id, ordinal);
+  `);
+}
+
+test('OpenCode 2 split session_part table', async (t) => {
+  const { file, dir } = makeV2Fixture();
+  const db = new DatabaseSync(file);
+  createSessionPartTable(db);
+
+  // Move ROOT's and CHILD's assistant content into `session_part`, leaving `data.content: []`.
+  const messages = db.prepare(`SELECT id, session_id, data FROM session_message WHERE type = 'assistant'`).all() as {
+    id: string;
+    session_id: string;
+    data: string;
+  }[];
+  const insertPart = db.prepare(`
+    INSERT INTO session_part (message_id, session_id, ordinal, type, call_id, time_created, time_updated, data)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const updateMsg = db.prepare(`UPDATE session_message SET data = ? WHERE id = ?`);
+
+  for (const msg of messages) {
+    const parsed = JSON.parse(msg.data) as { content?: Array<Record<string, unknown>>; time?: { created?: number } };
+    const content = Array.isArray(parsed.content) ? parsed.content : [];
+    const createdAt = Number(parsed.time?.created) || V2_NOW;
+    content.forEach((part, ordinal) => {
+      const partType = typeof part.type === 'string' ? part.type : '';
+      const callId = partType === 'tool' && typeof part.id === 'string' ? part.id : null;
+      insertPart.run(
+        msg.id,
+        msg.session_id,
+        ordinal,
+        partType,
+        callId,
+        createdAt,
+        createdAt,
+        JSON.stringify(part)
+      );
+    });
+    updateMsg.run(JSON.stringify({ ...parsed, content: [] }), msg.id);
+  }
+
+  // Add a structured tool error part in ROOT's first assistant message and a multi-part turn in CHILD.
+  const rootAssistant = messages.find((m) => m.session_id === ROOT)!;
+  insertPart.run(
+    rootAssistant.id,
+    ROOT,
+    99,
+    'tool',
+    'call_split_err',
+    V2_NOW - 41,
+    V2_NOW - 41,
+    JSON.stringify({
+      type: 'tool',
+      id: 'call_split_err',
+      name: 'shell',
+      state: { status: 'error', input: { command: 'exit 1' }, error: { message: 'split tool failed' } },
+      time: { created: V2_NOW - 41, completed: V2_NOW - 40 }
+    })
+  );
+
+  const childAssistant = messages.find((m) => m.session_id === CHILD)!;
+  const childParsed = JSON.parse(childAssistant.data) as Record<string, unknown>;
+  updateMsg.run(JSON.stringify({ ...childParsed, content: [] }), childAssistant.id);
+  // Rebuild CHILD's assistant parts in ordinal order: reasoning -> tool -> text (missing inline type).
+  db.prepare(`DELETE FROM session_part WHERE message_id = ?`).run(childAssistant.id);
+  insertPart.run(
+    childAssistant.id,
+    CHILD,
+    0,
+    'reasoning',
+    null,
+    V2_NOW - 54,
+    V2_NOW - 54,
+    JSON.stringify({ type: 'reasoning', text: 'Inspecting files.', time: { created: V2_NOW - 54, completed: V2_NOW - 53 } })
+  );
+  insertPart.run(
+    childAssistant.id,
+    CHILD,
+    1,
+    'tool',
+    'call_child_read',
+    V2_NOW - 53,
+    V2_NOW - 52,
+    JSON.stringify({
+      type: 'tool',
+      id: 'call_child_read',
+      name: 'read',
+      state: { status: 'completed', input: { filePath: `${dir}/README.md` }, content: [{ type: 'text', text: 'ok' }] },
+      time: { created: V2_NOW - 53, completed: V2_NOW - 52 }
+    })
+  );
+  insertPart.run(
+    childAssistant.id,
+    CHILD,
+    2,
+    'text',
+    null,
+    V2_NOW - 51,
+    V2_NOW - 50,
+    JSON.stringify({ text: 'Done from subagent' })
+  );
+
+  db.close();
+  closeReadDb();
+  process.env.OPENCODE_DB = file;
+  t.after(() => closeReadDb());
+
+  await t.test('reads root and subagent transcripts (reasoning, tools, subagent link, Code Mode, error, answer)', () => {
+    const rootHistory = loadSessionHistory(ROOT);
+    assert.deepStrictEqual(
+      rootHistory.logs.map((l) => l.type),
+      ['user_say', 'thought', 'tool_call', 'tool_call', 'tool_call', 'tool_call', 'agent_say']
+    );
+    const subagentCall = rootHistory.logs[3]!;
+    assert.strictEqual(subagentCall.toolCall?.name, 'subagent');
+    assert.strictEqual(subagentCall.toolCall?.subagentSessionId, CHILD);
+    const codeModeCall = rootHistory.logs[4]!;
+    assert.strictEqual(codeModeCall.toolCall?.name, 'execute');
+    assert.deepStrictEqual(codeModeCall.toolCall?.codeModeCalls, ['echo-board.echo']);
+    const errCall = rootHistory.logs[5]!;
+    assert.strictEqual(errCall.toolCall?.status, 'failed');
+    assert.strictEqual(errCall.toolCall?.output, 'split tool failed');
+
+    const childHistory = loadSessionHistory(CHILD);
+    assert.deepStrictEqual(
+      childHistory.logs.map((l) => l.type),
+      ['user_say', 'thought', 'tool_call', 'agent_say']
+    );
+    assert.strictEqual(childHistory.logs[0]!.text, 'child-task');
+    assert.strictEqual(childHistory.logs[1]!.text, 'Inspecting files.');
+    assert.strictEqual(childHistory.logs[2]!.toolCall?.name, 'read');
+    assert.strictEqual(childHistory.logs[3]!.text, 'Done from subagent');
+    assert.strictEqual(forkableMessageId(childHistory.logs[3]!), childAssistant.id);
+  });
+
+  await t.test('mixed assistant message reads session_part rows before trailing inline content', () => {
+    const wdb = new DatabaseSync(file);
+    wdb.prepare(
+      `INSERT INTO session_message (id, session_id, type, seq, time_created, time_updated, data) VALUES (?, ?, 'assistant', 50, ?, ?, ?)`
+    ).run(
+      'msg_mixed',
+      CHILD,
+      V2_NOW - 10,
+      V2_NOW - 10,
+      JSON.stringify({
+        time: { created: V2_NOW - 10, completed: V2_NOW - 9 },
+        agent: 'general',
+        model: { id: 'm', providerID: 'stub' },
+        content: [{ type: 'text', text: 'Inline tail' }]
+      })
+    );
+    wdb.prepare(
+      `INSERT INTO session_part (message_id, session_id, ordinal, type, call_id, time_created, time_updated, data) VALUES (?, ?, 0, 'text', NULL, ?, ?, ?)`
+    ).run('msg_mixed', CHILD, V2_NOW - 10, V2_NOW - 10, JSON.stringify({ type: 'text', text: 'Split head' }));
+    wdb.close();
+    closeReadDb();
+
+    const mixedLogs = loadSessionHistory(CHILD).logs.filter((l) => l.messageId === 'msg_mixed');
+    assert.deepStrictEqual(mixedLogs.map((l) => l.text), ['Split head', 'Inline tail']);
+    assert.strictEqual(forkableMessageId(mixedLogs[0]!), 'msg_mixed');
+  });
+
+  await t.test('incremental read detects session_part.time_updated even when session_message.time_updated is unchanged', () => {
+    const initial = loadSessionHistory(CHILD);
+    const watermark = initial.watermark ?? 0;
+
+    const wdb = new DatabaseSync(file);
+    const bumped = watermark + 500;
+    wdb.prepare(`UPDATE session_part SET time_updated = ?, data = ? WHERE message_id = ? AND ordinal = 2`).run(
+      bumped,
+      JSON.stringify({ type: 'text', text: 'Updated subagent reply' }),
+      childAssistant.id
+    );
+    wdb.close();
+
+    const incremental = loadSessionHistory(CHILD, watermark);
+    assert.strictEqual(incremental.logs.length, 1);
+    assert.strictEqual(incremental.logs[0]!.text, 'Updated subagent reply');
+    assert.strictEqual(incremental.watermark, bumped);
+  });
+
+  await t.test('liveTurns detects streaming/running tools in session_part and tracks part writes', () => {
+    const wdb = new DatabaseSync(file);
+    // Mark RUNNING's assistant message completed=null in session_message but older time_updated,
+    // while its active streaming tool lives in session_part with a fresher timestamp.
+    const runningMsgId = wdb.prepare(`SELECT id FROM session_message WHERE session_id = ? AND type = 'assistant'`).get(RUNNING) as {
+      id: string;
+    };
+    wdb.prepare(`UPDATE session_message SET time_updated = ?, data = ? WHERE id = ?`).run(
+      V2_NOW - 30,
+      JSON.stringify({
+        time: { created: V2_NOW - 25 },
+        agent: 'build',
+        model: { id: 'm', providerID: 'stub' },
+        content: []
+      }),
+      runningMsgId.id
+    );
+    wdb.prepare(`UPDATE session_part SET time_updated = ?, data = ? WHERE message_id = ?`).run(
+      V2_NOW - 2,
+      JSON.stringify({
+        type: 'tool',
+        id: 'call_9',
+        name: 'shell',
+        state: { status: 'streaming', input: '{"command":"npm test"}' },
+        time: { created: V2_NOW - 20 }
+      }),
+      runningMsgId.id
+    );
+    // Also add a fresh running tool in a subagent whose own message timestamp is within window.
+    wdb.prepare(
+      `INSERT INTO session_v2 (id, project_id, parent_id, slug, directory, title, version, time_created, time_updated)
+       VALUES ('ses_sub_live', 'global', ?, 'sub-live', ?, 'Live subagent', '2.0.24', ?, ?)`
+    ).run(ROOT, dir, V2_NOW - 10, V2_NOW - 2);
+    wdb.prepare(
+      `INSERT INTO session_message (id, session_id, type, seq, time_created, time_updated, data) VALUES (?, ?, 'assistant', 1, ?, ?, ?)`
+    ).run(
+      'msg_sub_live',
+      'ses_sub_live',
+      V2_NOW - 10,
+      V2_NOW - 10,
+      JSON.stringify({ time: { created: V2_NOW - 10 }, agent: 'general', model: { id: 'm', providerID: 'stub' }, content: [] })
+    );
+    wdb.prepare(
+      `INSERT INTO session_part (message_id, session_id, ordinal, type, call_id, time_created, time_updated, data) VALUES (?, ?, 0, 'tool', 'call_sub_1', ?, ?, ?)`
+    ).run(
+      'msg_sub_live',
+      'ses_sub_live',
+      V2_NOW - 10,
+      V2_NOW - 1,
+      JSON.stringify({ type: 'tool', id: 'call_sub_1', name: 'bash', state: { status: 'running', input: {} }, time: { created: V2_NOW - 10 } })
+    );
+    wdb.close();
+    closeReadDb();
+
+    const active = activeSessionIds([ROOT, RUNNING], V2_NOW + 200_000, V2_NOW - 1_000_000);
+    assert.ok(active.has(RUNNING));
+    assert.ok(active.has('ses_sub_live'));
+    const roots = activeRootSessionIds([ROOT, RUNNING], V2_NOW + 200_000, V2_NOW - 1_000_000);
+    assert.ok(roots.has(RUNNING));
+    assert.ok(roots.has(ROOT));
+  });
+
+  await t.test('cloneOpenCodeSession copies session_part rows for full clones and mid-session forks', () => {
+    const fullCopy = cloneOpenCodeSession(ROOT, 'Split copy');
+    assert.ok(fullCopy);
+    closeReadDb();
+    assert.deepStrictEqual(
+      loadSessionHistory(fullCopy.sessionId).logs.map((l) => l.text),
+      loadSessionHistory(ROOT).logs.map((l) => l.text)
+    );
+
+    const rootHistory = loadSessionHistory(ROOT);
+    const firstAssistant = rootHistory.logs.find((l) => l.type === 'tool_call')!;
+    const sliced = cloneOpenCodeSession(ROOT, 'Mid split fork', { upToMessageId: firstAssistant.messageId });
+    assert.ok(sliced);
+    closeReadDb();
+    const slicedHistory = loadSessionHistory(sliced.sessionId);
+    assert.ok(slicedHistory.logs.some((l) => l.type === 'thought' && l.text === 'Check the compiler first.'));
+    assert.ok(!slicedHistory.logs.some((l) => l.text === 'The build is green.'));
+  });
+
+  await t.test('installV2Views(db, { replace: true }) rebuilds temp.part after session_part is created', () => {
+    const { file: upgradeFile } = makeV2Fixture();
+    const conn = new DatabaseSync(upgradeFile);
+    try {
+      assert.strictEqual(installV2Views(conn), true);
+      createSessionPartTable(conn);
+      const rootMsg = conn.prepare(`SELECT id FROM session_message WHERE session_id = ? AND type = 'assistant' LIMIT 1`).get(ROOT) as {
+        id: string;
+      };
+      conn.prepare(
+        `INSERT INTO session_part (message_id, session_id, ordinal, type, call_id, time_created, time_updated, data) VALUES (?, ?, 0, 'text', NULL, ?, ?, ?)`
+      ).run(rootMsg.id, ROOT, V2_NOW, V2_NOW, JSON.stringify({ type: 'text', text: 'Upgraded split part' }));
+
+      assert.strictEqual(installV2Views(conn, { replace: true }), true);
+      const parts = conn.prepare(`SELECT data FROM part WHERE message_id = ?`).all(rootMsg.id) as { data: string }[];
+      assert.ok(parts.some((p) => JSON.parse(p.data).text === 'Upgraded split part'));
+    } finally {
+      conn.close();
+    }
+  });
 });

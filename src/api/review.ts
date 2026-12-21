@@ -1,6 +1,6 @@
 /** Review comments left on a task's diff, and the threads under them. */
 
-import { BoardTask, ChangelogAuthor, ChangelogComment } from '../../shared/types';
+import { BoardTask, ChangelogAuthor, ChangelogComment, ImageCommentPin } from '../../shared/types';
 import { del, post, request } from './http';
 
 const commentPath = (taskId: string, commentId: string) =>
@@ -19,6 +19,7 @@ export const reviewApi = {
       newLine?: number;
       oldLine?: number;
       side: ChangelogComment['side'];
+      imagePin?: ImageCommentPin;
       snippet?: string;
       body: string;
     }

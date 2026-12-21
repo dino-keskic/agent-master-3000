@@ -65,12 +65,12 @@ export function usePromptField(
   const place = useCallback((next: { text: string; cursor: number }) => {
     onChange(next.text);
     valueRef.current = next.text;
+    setCursor(next.cursor);
     requestAnimationFrame(() => {
       const el = nodeRef.current;
       if (!el) return;
       el.focus();
       el.setSelectionRange(next.cursor, next.cursor);
-      setCursor(next.cursor);
     });
   }, [onChange]);
 

@@ -38,6 +38,7 @@ export interface BoardOverlayState {
   spend: Overlay;
   comments: Overlay;
   archive: Overlay;
+  worktrees: Overlay;
   settings: Overlay;
   studio: StudioOverlay;
 }
@@ -93,6 +94,7 @@ export function useBoardOverlays(onOpenSpend: () => void, onOpenSettings: () => 
     spend: useOverlay(onOpenSpend),
     comments: useOverlay(),
     archive: useOverlay(),
+    worktrees: useOverlay(),
     settings: useOverlay(onOpenSettings),
     studio: useStudioOverlay()
   };

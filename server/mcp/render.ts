@@ -1,3 +1,4 @@
+import { formatImagePin, normalizeImagePin } from '../../shared/git/imageDiff.js';
 import { ChangelogResponseResult } from '../../shared/review/agentResponses.js';
 import { formatTaskLink, sortTaskLinks } from '../../shared/task/links.js';
 import { TaskLink } from '../../shared/types.js';
@@ -32,14 +33,20 @@ export function renderComment(raw: unknown): string {
     newLine?: number;
     oldLine?: number;
     side?: string;
+    imagePin?: unknown;
     snippet?: string;
     body?: string;
     author?: string;
     resolvedAt?: number;
     replies?: { author?: string; body?: string }[];
   };
+  const pin = normalizeImagePin(comment.imagePin);
   const line = comment.newLine ?? comment.oldLine;
-  const where = comment.side === 'file' || line == null ? `${comment.path} (whole file)` : `${comment.path}:${line}`;
+  const where = pin
+    ? `${comment.path} (${formatImagePin(pin)})`
+    : comment.side === 'file' || line == null
+      ? `${comment.path} (whole file)`
+      : `${comment.path}:${line}`;
   const lines = [`[${comment.id}] ${where}${comment.resolvedAt ? ' · resolved' : ''}`];
   const snippet = (comment.snippet || '').trim();
   if (snippet) lines.push(`    ${snippet}`);

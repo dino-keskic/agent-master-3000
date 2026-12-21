@@ -63,6 +63,11 @@ export function composerMenuEntries(sources: MenuSources): ComposerMenuEntry[] {
   return looksLikeTicket(sources.query) ? [...mentions, ...files] : [...files, ...mentions];
 }
 
+/** A disabled command is shown for discovery, not selection or execution. */
+export function isMenuEntryDisabled(entry: ComposerMenuEntry): boolean {
+  return entry.kind === 'command' && (Boolean(entry.command.disabled) || !entry.command.insert);
+}
+
 /**
  * The text that replaces the `/query` or `@query` token. Null when the row
  * inserts nothing — a disabled command is listed so it can be seen, not run.
@@ -74,7 +79,7 @@ export function applyMenuEntry(
   cursor: number
 ): { text: string; cursor: number } | null {
   if (entry.kind === 'command') {
-    if (entry.command.disabled || !entry.command.insert) return null;
+    if (isMenuEntryDisabled(entry)) return null;
     return insertSlashCommand(text, trigger, cursor, entry.command);
   }
   const insertion = entry.kind === 'file' ? fileMention(entry.file) : mentionLink(entry.mention);
@@ -89,8 +94,111 @@ export function composerMenuHint(kind: 'slash' | 'at', hasCwd: boolean): string 
     : 'No assigned ticket or open PR matches';
 }
 
-/** Arrow-key movement through the rows, wrapping at both ends. */
-export function moveMenuActive(active: number, length: number, delta: number): number {
-  if (length <= 0) return 0;
-  return (active + delta + length) % length;
+/** First selectable row index, or `-1` when every row is disabled or missing. */
+export function firstEnabledMenuIndex(entries: readonly ComposerMenuEntry[]): number {
+  return entries.findIndex((entry) => !isMenuEntryDisabled(entry));
+}
+
+/** Keep `candidate` when it names an enabled row; otherwise fall back to the first enabled row. */
+export function resolveMenuActive(entries: readonly ComposerMenuEntry[], candidate: number): number {
+  if (candidate >= 0 && candidate < entries.length) {
+    const entry = entries[candidate];
+    if (entry && !isMenuEntryDisabled(entry)) return candidate;
+  }
+  return firstEnabledMenuIndex(entries);
+}
+
+/** Arrow-key movement through selectable rows, skipping disabled ones and wrapping at both ends. */
+export function moveMenuActive(
+  entries: readonly ComposerMenuEntry[],
+  active: number,
+  delta: number
+): number {
+  const len = entries.length;
+  if (len === 0) return -1;
+  if (delta === 0) return resolveMenuActive(entries, active);
+
+  const first = firstEnabledMenuIndex(entries);
+  if (first < 0) return -1;
+
+  const direction = delta > 0 ? 1 : -1;
+  let remaining = Math.abs(delta);
+  let current = active;
+
+  if (current < 0 || current >= len) {
+    if (direction > 0) {
+      current = first;
+    } else {
+      for (let i = len - 1; i >= 0; i -= 1) {
+        const candidate = entries[i];
+        if (candidate && !isMenuEntryDisabled(candidate)) {
+          current = i;
+          break;
+        }
+      }
+    }
+    remaining -= 1;
+  }
+
+  while (remaining > 0) {
+    let next = current;
+    for (let step = 0; step < len; step += 1) {
+      next = (next + direction + len) % len;
+      const candidate = entries[next];
+      if (candidate && !isMenuEntryDisabled(candidate)) {
+        current = next;
+        break;
+      }
+    }
+    remaining -= 1;
+  }
+
+  return current;
+}
+
+export interface ComposerMenuKeyEvent {
+  key: string;
+  ctrlKey?: boolean;
+  metaKey?: boolean;
+  altKey?: boolean;
+  shiftKey?: boolean;
+  isComposing?: boolean;
+}
+
+export interface ComposerMenuKeyState {
+  open: boolean;
+  hasEntries: boolean;
+  hasActive: boolean;
+}
+
+export type ComposerMenuKeyAction = 'dismiss' | 'next' | 'prev' | 'pick' | 'noop';
+
+/**
+ * Decide what a keydown does while the composer trigger menu is open.
+ * Leaves IME composition, `⌘Enter` (send), `Shift+Enter` (newline), and
+ * modified arrow selections untouched.
+ */
+export function composerMenuKeyAction(
+  event: ComposerMenuKeyEvent,
+  state: ComposerMenuKeyState
+): ComposerMenuKeyAction | null {
+  if (!state.open || event.isComposing) return null;
+  if (event.key === 'Escape') return 'dismiss';
+  if (!state.hasEntries) return null;
+
+  const hasModifier = Boolean(event.ctrlKey || event.metaKey || event.altKey || event.shiftKey);
+  if (!hasModifier) {
+    if (event.key === 'ArrowDown') return 'next';
+    if (event.key === 'ArrowUp') return 'prev';
+    if (event.key === 'Enter' || event.key === 'Tab') return state.hasActive ? 'pick' : 'noop';
+    return null;
+  }
+
+  if (event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
+    const lower = event.key.toLowerCase();
+    if (lower === 'n') return 'next';
+    if (lower === 'p') return 'prev';
+  }
+
+  return null;
 }

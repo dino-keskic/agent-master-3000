@@ -1,7 +1,7 @@
 import fs from 'fs';
 import { DatabaseSync } from 'node:sqlite';
 import { opencodeDbPath } from '../setup/locations.js';
-import { installV2Views } from './schemaV2.js';
+import { hasV2PartTable, installV2Views } from './schemaV2.js';
 
 /** Set in the reader thread, which reads whatever file the main thread resolved. */
 let pinnedPath: string | null = null;
@@ -49,6 +49,8 @@ let sharedDb: DatabaseSync | null = null;
 let sharedDbFile: string | null = null;
 /** Whether the shared handle reads OpenCode 2's tables through `schemaV2.ts`. */
 let sharedDbIsV2 = false;
+/** Whether the OpenCode 2 database also splits assistant parts into `session_part`. */
+let sharedDbHasV2Parts = false;
 let schemaCheckedAt = 0;
 
 /**
@@ -60,10 +62,11 @@ let schemaCheckedAt = 0;
 const SCHEMA_RECHECK_MS = 30_000;
 
 /** A readable handle on 2.x reads it as 1.x; see `schemaV2.ts`. */
-function adoptSchema(db: DatabaseSync): void {
+function adoptSchema(db: DatabaseSync, replace = false): void {
   schemaCheckedAt = Date.now();
   try {
-    sharedDbIsV2 = installV2Views(db);
+    sharedDbIsV2 = installV2Views(db, { replace });
+    sharedDbHasV2Parts = sharedDbIsV2 && hasV2PartTable(db);
   } catch (e) {
     console.warn('[OpenCode DB] Could not read the OpenCode 2 schema:', e);
   }
@@ -75,7 +78,13 @@ export function readDb(): DatabaseSync | null {
   // over the cached handle rather than being served stale forever.
   if (sharedDb && sharedDbFile !== file) closeReadDb();
   if (sharedDb) {
-    if (!sharedDbIsV2 && Date.now() - schemaCheckedAt > SCHEMA_RECHECK_MS) adoptSchema(sharedDb);
+    if (Date.now() - schemaCheckedAt > SCHEMA_RECHECK_MS) {
+      if (!sharedDbIsV2) adoptSchema(sharedDb);
+      else if (!sharedDbHasV2Parts) {
+        schemaCheckedAt = Date.now();
+        if (hasV2PartTable(sharedDb)) adoptSchema(sharedDb, true);
+      }
+    }
     return sharedDb;
   }
   const db = openDb(true);
@@ -91,12 +100,18 @@ export function readDbIsV2(): boolean {
   return sharedDb !== null && sharedDbIsV2;
 }
 
+/** Whether `readDb()`'s OpenCode 2 handle has the split `session_part` table. */
+export function readDbHasV2Parts(): boolean {
+  return sharedDb !== null && sharedDbHasV2Parts;
+}
+
 /** Drop the shared handle — on shutdown, or after a read fails hard enough to suspect the connection. */
 export function closeReadDb(): void {
   const db = sharedDb;
   sharedDb = null;
   sharedDbFile = null;
   sharedDbIsV2 = false;
+  sharedDbHasV2Parts = false;
   if (db) {
     try { db.close(); } catch { /* ignore */ }
   }

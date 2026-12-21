@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert';
 import { patchTask } from '../../../shared/task/factory.js';
+import { setLinkRunState } from '../../../shared/task/sessionLinks.js';
 import { sessionRunSettings } from '../../../shared/task/sessions.js';
 import { BoardTask, TaskSessionLink } from '../../../shared/types.js';
 
@@ -64,4 +65,22 @@ test('a patch that touches no run setting leaves the sessions as they were', () 
   const before = task([link({ chosen: { thinkingLevel: 'high' } })]);
   const after = patchTask(before, { title: 'Renamed' });
   assert.strictEqual(after.sessions, before.sessions);
+});
+
+test('setLinkRunState clears turnLastMessage on fresh start, preserves across awaiting_input, and records outcome on idle', () => {
+  const t = task([link({ runState: 'idle', turnLastMessage: 'Old reply', lastTurnOutcome: 'completed' })]);
+  setLinkRunState(t, 'ses_main', 'running');
+  assert.strictEqual(t.turnLastMessage, undefined);
+  assert.strictEqual(t.sessions![0]!.turnLastMessage, undefined);
+  assert.strictEqual(t.lastTurnOutcome, undefined);
+
+  t.turnLastMessage = 'Working answer';
+  t.sessions![0]!.turnLastMessage = 'Working answer';
+  setLinkRunState(t, 'ses_main', 'awaiting_input');
+  setLinkRunState(t, 'ses_main', 'running');
+  assert.strictEqual(t.turnLastMessage, 'Working answer');
+
+  setLinkRunState(t, 'ses_main', 'idle', 'stopped');
+  assert.strictEqual(t.lastTurnOutcome, 'stopped');
+  assert.strictEqual(t.sessions![0]!.lastTurnOutcome, 'stopped');
 });

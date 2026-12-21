@@ -5,7 +5,10 @@ import {
   mediaKindForPath,
   mediaMimeForPath,
   mediaPartToMarkdown,
-  resolveMediaTarget
+  parseVideoPathToken,
+  resolveMediaTarget,
+  resolveVideoLink,
+  splitVideoLinks
 } from '../../../shared/transcript/media.js';
 
 test('classifies supported image and video extensions case-insensitively', () => {
@@ -129,4 +132,107 @@ test('converts renderable OpenCode file/image parts to markdown and skips unsafe
     }),
     undefined
   );
+});
+
+test('resolves markdown video links while leaving web pages and images alone', () => {
+  assert.deepStrictEqual(resolveVideoLink('https://cdn.example.com/demo.mp4?sig=1'), {
+    kind: 'video',
+    url: 'https://cdn.example.com/demo.mp4?sig=1'
+  });
+  assert.deepStrictEqual(resolveVideoLink('file:///tmp/clip.webm', { taskId: 'T-1' }), {
+    kind: 'video',
+    url: '/api/media?path=%2Ftmp%2Fclip.webm&taskId=T-1',
+    localPath: '/tmp/clip.webm'
+  });
+  assert.deepStrictEqual(resolveVideoLink('recordings/demo.mov', { cwd: '/repo', taskId: 'T-1' }), {
+    kind: 'video',
+    url: '/api/media?path=%2Frepo%2Frecordings%2Fdemo.mov&taskId=T-1',
+    localPath: '/repo/recordings/demo.mov'
+  });
+  assert.deepStrictEqual(resolveVideoLink('/api/attachments/abc.mp4'), {
+    kind: 'video',
+    url: '/api/attachments/abc.mp4'
+  });
+
+  // Non-video targets must not be hijacked as embedded videos.
+  assert.strictEqual(resolveVideoLink('https://example.com/docs'), null);
+  assert.strictEqual(resolveVideoLink('https://example.com/shot.png'), null);
+  assert.strictEqual(resolveVideoLink('./shots/ui.png', { cwd: '/repo' }), null);
+  assert.strictEqual(resolveVideoLink('file:///etc/passwd'), null);
+  assert.strictEqual(resolveVideoLink('javascript:alert(1)'), null);
+});
+
+test('parses local video path tokens conservatively for inline code and prose', () => {
+  assert.deepStrictEqual(parseVideoPathToken('/tmp/demo.mp4', { taskId: 'T-2' }), {
+    kind: 'video',
+    url: '/api/media?path=%2Ftmp%2Fdemo.mp4&taskId=T-2',
+    localPath: '/tmp/demo.mp4'
+  });
+  assert.deepStrictEqual(parseVideoPathToken('/tmp/my clip.mov'), {
+    kind: 'video',
+    url: '/api/media?path=%2Ftmp%2Fmy%20clip.mov',
+    localPath: '/tmp/my clip.mov'
+  });
+  assert.deepStrictEqual(parseVideoPathToken('./demo.mp4', { cwd: '/repo' }), {
+    kind: 'video',
+    url: '/api/media?path=%2Frepo%2Fdemo.mp4',
+    localPath: '/repo/demo.mp4'
+  });
+  assert.deepStrictEqual(parseVideoPathToken('.playwright/test.webm', { cwd: '/repo' }), {
+    kind: 'video',
+    url: '/api/media?path=%2Frepo%2F.playwright%2Ftest.webm',
+    localPath: '/repo/.playwright/test.webm'
+  });
+  assert.deepStrictEqual(parseVideoPathToken('file:///tmp/rec.m4v'), {
+    kind: 'video',
+    url: '/api/media?path=%2Ftmp%2Frec.m4v',
+    localPath: '/tmp/rec.m4v'
+  });
+
+  // Reject bare filenames, shell commands, globs, traversal, domains, and non-videos.
+  assert.strictEqual(parseVideoPathToken('demo.mp4', { cwd: '/repo' }), null);
+  assert.strictEqual(parseVideoPathToken('ffmpeg -i a.mp4 b.mp4', { cwd: '/repo' }), null);
+  assert.strictEqual(parseVideoPathToken('/usr/bin/ffplay /tmp/demo.mp4', { cwd: '/repo' }), null);
+  assert.strictEqual(parseVideoPathToken('recordings/*.mp4', { cwd: '/repo' }), null);
+  assert.strictEqual(parseVideoPathToken('../outside/demo.mp4', { cwd: '/repo' }), null);
+  assert.strictEqual(parseVideoPathToken('example.com/clips/demo.mp4', { cwd: '/repo' }), null);
+  assert.strictEqual(parseVideoPathToken('~/Desktop/demo.mp4', { cwd: '/repo' }), null);
+  assert.strictEqual(parseVideoPathToken('https://example.com/demo.mp4', { cwd: '/repo' }), null);
+  assert.strictEqual(parseVideoPathToken('/tmp/notes.txt', { cwd: '/repo' }), null);
+});
+
+test('splits prose into text and bare video link segments while preserving punctuation', () => {
+  const segments = splitVideoLinks('Recorded flow (see /tmp/demo.mp4) and clips/run.webm.', {
+    cwd: '/repo',
+    taskId: 'T-9'
+  });
+  assert.deepStrictEqual(segments, [
+    { kind: 'text', text: 'Recorded flow (see ' },
+    {
+      kind: 'video',
+      text: '/tmp/demo.mp4',
+      target: '/tmp/demo.mp4',
+      resolved: {
+        kind: 'video',
+        url: '/api/media?path=%2Ftmp%2Fdemo.mp4&taskId=T-9',
+        localPath: '/tmp/demo.mp4'
+      }
+    },
+    { kind: 'text', text: ') and ' },
+    {
+      kind: 'video',
+      text: 'clips/run.webm',
+      target: 'clips/run.webm',
+      resolved: {
+        kind: 'video',
+        url: '/api/media?path=%2Frepo%2Fclips%2Frun.webm&taskId=T-9',
+        localPath: '/repo/clips/run.webm'
+      }
+    },
+    { kind: 'text', text: '.' }
+  ]);
+
+  assert.deepStrictEqual(splitVideoLinks('No videos here, just demo.mp4 prose.', { cwd: '/repo' }), [
+    { kind: 'text', text: 'No videos here, just demo.mp4 prose.' }
+  ]);
 });

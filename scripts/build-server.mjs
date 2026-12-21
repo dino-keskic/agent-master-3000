@@ -24,7 +24,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const outdir = path.join(root, 'dist-server');
 
 /** Loaded at runtime relative to the bundle, so they have to be next to it. */
-const ASSETS = ['server/speech/parakeet_server.py'];
+const ASSETS = ['server/speech/parakeet_server.py', 'server/speech/kokoro_server.py'];
 
 fs.rmSync(outdir, { recursive: true, force: true });
 

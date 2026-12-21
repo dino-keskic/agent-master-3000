@@ -1024,6 +1024,44 @@ pre.text-log-code {
   white-space: inherit;
 }
 
+/* Mermaid diagrams rendered inside `.md-code` frames. */
+.md-mermaid-stage {
+  padding: 14px 16px;
+  overflow-x: auto;
+  display: flex;
+  justify-content: center;
+}
+
+.md-mermaid-modal-stage {
+  max-height: 75vh;
+  overflow: auto;
+  padding: 16px;
+  border-radius: 8px;
+  border: 1px solid var(--hairline);
+  background: var(--session-code-bg);
+  display: flex;
+  justify-content: center;
+}
+
+.md-mermaid-svg {
+  display: inline-flex;
+  justify-content: center;
+  max-width: 100%;
+}
+
+.md-mermaid-svg svg {
+  max-width: 100%;
+  height: auto;
+}
+
+.md-mermaid-error {
+  padding: 6px 12px;
+  font-size: 11px;
+  color: rgb(var(--c-wait-fg));
+  background: rgb(var(--c-wait) / 0.08);
+  border-bottom: 1px solid var(--hairline);
+}
+
 
 
 /* Syntax tokens; see `shared/transcript/highlight.ts`. */
@@ -1221,6 +1259,17 @@ pre.text-log-code {
 
 .no-scrollbar::-webkit-scrollbar {
   display: none;
+}
+
+.voice-drag-handle {
+  cursor: grab;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.voice-drag-handle.is-dragging {
+  cursor: grabbing;
 }
 
 /* Keep hover-revealed action rows reachable on touch devices without a hover state. */

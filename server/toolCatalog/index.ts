@@ -10,7 +10,7 @@ import {
   sortTools
 } from '../../shared/agent/tools.js';
 import type { PluginInfo } from '../../shared/agent/toolPlugins.js';
-import { BOARD_MCP_NAME, BOARD_MCP_TOOLS } from '../mcp/tools.js';
+import { BOARD_MANAGER_MCP_NAME, BOARD_MCP_NAME, BOARD_MCP_TOOLS, MANAGER_TOOLS } from '../mcp/tools.js';
 import { OpencodeSnapshot, clearOpencodeCache, readOpencode } from './opencode.js';
 import { McpConfigEntry } from '../../shared/toolCatalog/opencodeV2.js';
 import {
@@ -80,6 +80,8 @@ export interface InventoryInput {
   usage: Record<string, number>;
   /** Set when the board attached its changelog MCP server to this session. */
   includeBoardTools?: boolean;
+  /** Set for manager sessions whose board tools live on the dedicated manager MCP server. */
+  isManager?: boolean;
   /** Re-read OpenCode instead of answering from the five-minute cache. */
   refresh?: boolean;
   /** The board's own tool overrides. */
@@ -252,13 +254,18 @@ async function mcpTools(
 }
 
 /** The board's own server, which it attaches to every session on a task. */
-function boardTools(usage: Record<string, number>, resolve: ResolveState): SessionTool[] {
-  return BOARD_MCP_TOOLS.map((tool) => {
-    const full = mcpToolName(BOARD_MCP_NAME, tool.name);
+function boardTools(
+  usage: Record<string, number>,
+  resolve: ResolveState,
+  serverName = BOARD_MCP_NAME,
+  catalog: readonly { name: string; description: string }[] = BOARD_MCP_TOOLS
+): SessionTool[] {
+  return catalog.map((tool) => {
+    const full = mcpToolName(serverName, tool.name);
     return {
       name: full,
       source: 'board' as const,
-      server: BOARD_MCP_NAME,
+      server: serverName,
       toolName: tool.name,
       description: tool.description,
       ...resolve(full),
@@ -340,13 +347,17 @@ export async function sessionToolInventory(input: InventoryInput): Promise<Sessi
   const tools = [...own.builtin, ...own.plugin, ...mcp.tools];
 
   if (input.includeBoardTools) {
+    const serverName = input.isManager ? BOARD_MANAGER_MCP_NAME : BOARD_MCP_NAME;
+    const catalog = input.isManager ? MANAGER_TOOLS : BOARD_MCP_TOOLS;
     servers.push({
-      name: BOARD_MCP_NAME,
+      name: serverName,
       type: 'local',
       status: 'connected',
-      origin: 'attached by the board to every session on this task'
+      origin: input.isManager
+        ? 'attached by the board to manager sessions'
+        : 'attached by the board to every session on this task'
     });
-    tools.push(...boardTools(usage, resolve));
+    tools.push(...boardTools(usage, resolve, serverName, catalog));
   }
 
   tools.push(...usedButUnlisted(usage, tools, servers, resolve));

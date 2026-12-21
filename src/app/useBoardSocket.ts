@@ -19,6 +19,8 @@ export interface BoardSocketHandlers {
   onTaskDeleted: (taskId: string) => void;
   /** OpenCode's model/agent lists changed: what the board showed was read too early. */
   onConfigUpdated: () => void;
+  /** Optional raw event tap for live voice announcements and streaming TTS. */
+  onMessage?: (msg: WebSocketMessage) => void;
 }
 
 /** True while the socket is up. */
@@ -47,6 +49,7 @@ export function useBoardSocket(handlers: BoardSocketHandlers): boolean {
       socket.onmessage = (event) => {
         try {
           const msg = JSON.parse(event.data as string) as WebSocketMessage;
+          latest.current.onMessage?.(msg);
           switch (msg.type) {
             case 'PROJECTS_UPDATED':
               latest.current.onProjects(msg.projects);

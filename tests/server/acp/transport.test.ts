@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert';
 import { setTimeout as sleep } from 'timers/promises';
-import { AcpTransport } from '../../../server/acp/transport.js';
+import { AcpTransport, formatJsonRpcError } from '../../../server/acp/transport.js';
 import { DYING_AGENT, FAKE_AGENT } from '../../fixtures/paths.js';
 
 const handlers = { onRequest: () => {}, onNotification: () => {}, onExit: () => {} };
@@ -57,6 +57,25 @@ test('a request right after the agent died starts a new one instead of writing t
   });
 });
 
+test('formatJsonRpcError preserves non-duplicate detail from error.data', () => {
+  assert.deepStrictEqual(
+    formatJsonRpcError({ message: 'Internal error', data: { message: 'Schema validation failed on tool X' } }),
+    { message: 'Internal error (Schema validation failed on tool X)', detail: 'Schema validation failed on tool X' }
+  );
+  assert.deepStrictEqual(
+    formatJsonRpcError({ message: 'Internal error: Internal service failure', data: { message: 'Internal service failure' } }),
+    { message: 'Internal error: Internal service failure' }
+  );
+  assert.deepStrictEqual(
+    formatJsonRpcError({ message: 'Request failed', data: 'upstream 502' }),
+    { message: 'Request failed (upstream 502)', detail: 'upstream 502' }
+  );
+  assert.deepStrictEqual(
+    formatJsonRpcError({}),
+    { message: 'JSON-RPC Error' }
+  );
+});
+
 test('an agent that quits while starting fails requests with what it printed', async () => {
   await withCommand(`${process.execPath} ${DYING_AGENT}`, async () => {
     const transport = new AcpTransport(handlers);
@@ -74,4 +93,23 @@ test('an agent that quits while starting fails requests with what it printed', a
       transport.destroy();
     }
   });
+});
+
+test('formatJsonRpcError preserves non-duplicate detail from error.data', () => {
+  assert.deepStrictEqual(
+    formatJsonRpcError({ message: 'Internal error', data: { message: 'Schema validation failed on tool X' } }),
+    { message: 'Internal error (Schema validation failed on tool X)', detail: 'Schema validation failed on tool X' }
+  );
+  assert.deepStrictEqual(
+    formatJsonRpcError({ message: 'Internal error: Internal service failure', data: { message: 'Internal service failure' } }),
+    { message: 'Internal error: Internal service failure' }
+  );
+  assert.deepStrictEqual(
+    formatJsonRpcError({ message: 'Request failed', data: 'upstream 502' }),
+    { message: 'Request failed (upstream 502)', detail: 'upstream 502' }
+  );
+  assert.deepStrictEqual(
+    formatJsonRpcError({}),
+    { message: 'JSON-RPC Error' }
+  );
 });

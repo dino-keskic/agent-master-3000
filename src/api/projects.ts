@@ -1,6 +1,11 @@
 /** Projects, the folders they point at, and the git checkouts inside them. */
 
 import { WorktreeEntry } from '../../shared/git/worktree';
+import {
+  WorktreeInventory,
+  WorktreeRemoveResult,
+  WorktreeRemoveTarget
+} from '../../shared/git/worktreeCleanup';
 import { ProjectSuggestion } from '../../shared/setup/onboarding';
 import { ProjectFolder } from '../../shared/types';
 import { del, post, request } from './http';
@@ -50,8 +55,13 @@ export const projectsApi = {
 
   listWorktrees: (cwd: string) => request<WorktreeEntry[]>(`/api/worktrees?cwd=${encodeURIComponent(cwd)}`),
 
-  createWorktree: (cwd: string, name: string, taskId?: string) =>
-    post<CreatedWorktree>('/api/worktrees', { cwd, name, taskId }),
+  worktreeInventory: () => request<WorktreeInventory>('/api/worktrees/inventory'),
+
+  removeWorktrees: (items: WorktreeRemoveTarget[]) =>
+    post<{ results: WorktreeRemoveResult[] }>('/api/worktrees/remove', { items }),
+
+  createWorktree: (cwd: string, name: string, taskId?: string, reuseExisting?: boolean) =>
+    post<CreatedWorktree>('/api/worktrees', { cwd, name, taskId, reuseExisting }),
 
   /** The branch a worktree for `owner/repo#N` would check out. */
   pullRequestHead: (ref: string) =>

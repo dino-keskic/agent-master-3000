@@ -35,58 +35,68 @@ export const QuestionForm: React.FC<QuestionFormProps> = ({ question, busy, onAn
   const link = httpUrl(question.url);
 
   return (
-    <Stack gap={10}>
-      {question.mode === 'url' && link && (
-        <Button
-          component="a"
-          href={link}
-          target="_blank"
-          rel="noreferrer noopener"
-          size="xs"
-          variant="light"
-          color="accent"
-          leftSection={<ExternalLink className="w-3.5 h-3.5" />}
-        >
-          Open link to continue
-        </Button>
-      )}
+    <div>
+      <div className="px-2.5 pb-2.5">
+        <Stack gap={10}>
+          {question.message && (
+            <p className="m-0 text-[13px] text-ink whitespace-pre-wrap">{question.message}</p>
+          )}
 
-      {question.fields.map((field) => (
-        <QuestionFieldInput
-          key={field.name}
-          field={field}
-          value={values[field.name]}
-          onChange={(value) => set(field.name, value)}
-        />
-      ))}
+          {question.mode === 'url' && link && (
+            <Button
+              component="a"
+              href={link}
+              target="_blank"
+              rel="noreferrer noopener"
+              size="xs"
+              variant="light"
+              color="accent"
+              leftSection={<ExternalLink className="w-3.5 h-3.5" />}
+            >
+              Open link to continue
+            </Button>
+          )}
 
-      <Group gap="xs" justify="flex-end">
-        <Button
-          size="xs"
-          variant="subtle"
-          color="gray"
-          disabled={busy}
-          onClick={() => onAnswer({ kind: 'question', requestId: question.requestId, action: 'decline' })}
-        >
-          Decline
-        </Button>
-        <Button
-          size="xs"
-          color="accent"
-          loading={busy}
-          disabled={missing.length > 0}
-          onClick={() =>
-            onAnswer({
-              kind: 'question',
-              requestId: question.requestId,
-              action: 'accept',
-              content: questionAnswerContent(question.fields, values)
-            })
-          }
-        >
-          {question.fields.length === 0 ? 'Continue' : 'Send answer'}
-        </Button>
-      </Group>
-    </Stack>
+          {question.fields.map((field) => (
+            <QuestionFieldInput
+              key={field.name}
+              field={field}
+              value={values[field.name]}
+              onChange={(value) => set(field.name, value)}
+            />
+          ))}
+        </Stack>
+      </div>
+
+      <div className="px-2.5 py-2 border-t border-wait-bd/60">
+        <Group gap="xs" justify="flex-end">
+          <Button
+            size="xs"
+            variant="subtle"
+            color="gray"
+            disabled={busy}
+            onClick={() => onAnswer({ kind: 'question', requestId: question.requestId, action: 'decline' })}
+          >
+            Decline
+          </Button>
+          <Button
+            size="xs"
+            color="accent"
+            loading={busy}
+            disabled={missing.length > 0}
+            onClick={() =>
+              onAnswer({
+                kind: 'question',
+                requestId: question.requestId,
+                action: 'accept',
+                content: questionAnswerContent(question.fields, values)
+              })
+            }
+          >
+            {question.fields.length === 0 ? 'Continue' : 'Send answer'}
+          </Button>
+        </Group>
+      </div>
+    </div>
   );
 };

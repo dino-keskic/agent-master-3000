@@ -12,7 +12,8 @@ import {
   parseBoardConfig,
   pickChannelDb,
   resolveDataDir,
-  resolveLocations
+  resolveLocations,
+  resolveWorktreesDir
 } from '../../../shared/setup/locations.js';
 
 const ctx = (env: NodeJS.ProcessEnv = {}, extra: Partial<PathContext> = {}): PathContext => ({
@@ -27,6 +28,10 @@ const ctx = (env: NodeJS.ProcessEnv = {}, extra: Partial<PathContext> = {}): Pat
 test('with nothing set, every location is where OpenCode puts it', () => {
   const locs = resolveLocations({}, ctx());
   assert.deepStrictEqual(locs.dataDir, { value: '/home/me/.local/share/agent-master-3000', source: 'default' });
+  assert.deepStrictEqual(locs.worktreesDir, {
+    value: '/home/me/.local/share/agent-master-3000/worktrees',
+    source: 'default'
+  });
   assert.deepStrictEqual(locs.opencodeBin, { value: 'opencode', source: 'default' });
   // The extra folder: nothing unless someone sets one. The global one is always read.
   assert.deepStrictEqual(locs.opencodeConfigDir, { value: '', source: 'default' });
@@ -45,8 +50,9 @@ test('the environment beats the setup file, which beats what was found', () => {
 });
 
 test('relative environment paths mean what their reader takes them to', () => {
-  const locs = resolveLocations({}, ctx({ AGENT_MASTER_DATA_DIR: 'board', OPENCODE_DB: 'other.db' }));
+  const locs = resolveLocations({}, ctx({ AGENT_MASTER_DATA_DIR: 'board', AGENT_MASTER_WORKTREES_DIR: 'wts', OPENCODE_DB: 'other.db' }));
   assert.strictEqual(locs.dataDir.value, '/work/board');
+  assert.strictEqual(locs.worktreesDir.value, '/work/wts');
   assert.strictEqual(locs.opencodeDb.value, '/home/me/.local/share/opencode/other.db');
   assert.strictEqual(resolveLocations({}, ctx({ OPENCODE_DB: ':memory:' })).opencodeDb.value, ':memory:');
 });
@@ -146,6 +152,25 @@ test('the configured data folder sits between the environment and the defaults',
   assert.strictEqual(resolveDataDir({ ...ctx(), configured: '/cfg' }), '/cfg');
   assert.strictEqual(resolveDataDir({ ...ctx({}, { bundled: false }), configured: '/cfg' }), '/cfg');
   assert.strictEqual(resolveDataDir({ ...ctx({ AGENT_MASTER_DATA_DIR: '/env' }), configured: '/cfg' }), '/env');
+});
+
+test('worktreesDir stays outside the source checkout even when unbundled, and honours env/config/windows', () => {
+  assert.strictEqual(
+    resolveWorktreesDir({ ...ctx({}, { bundled: false }) }),
+    '/home/me/.local/share/agent-master-3000/worktrees'
+  );
+  assert.strictEqual(
+    resolveWorktreesDir({ ...ctx(), configured: '/wt-cfg' }),
+    '/wt-cfg'
+  );
+  assert.strictEqual(
+    resolveWorktreesDir({ ...ctx({ AGENT_MASTER_WORKTREES_DIR: 'rel-wt' }), configured: '/wt-cfg' }),
+    '/work/rel-wt'
+  );
+  assert.strictEqual(
+    resolveWorktreesDir({ ...ctx({ LOCALAPPDATA: 'C:\\Local' }, { platform: 'win32' }) }),
+    path.join('C:\\Local', 'agent-master-3000', 'worktrees')
+  );
 });
 
 test('a move copies the board last, and never over another board', () => {

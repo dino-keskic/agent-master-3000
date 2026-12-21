@@ -4,6 +4,7 @@ import fs from 'fs';
 import { DatabaseSync } from 'node:sqlite';
 import { cloneOpenCodeSession } from '../../../server/opencode/clone.js';
 import { loadSessionHistory } from '../../../server/opencode/history.js';
+import { wrapVoicePrompt } from '../../../shared/voice/voicePrompt.js';
 import { NOW, makeFixture } from '../../fixtures/opencodeDb.js';
 
 test('OpenCode session history', async (t) => {
@@ -148,6 +149,27 @@ test('OpenCode session history', async (t) => {
         { type: 'agent_say', text: '![fix.mp4](file:///tmp/fix.mp4)' }
       ]
     );
+  });
+
+  await t.test('strips injected voice-mode wrapper tags from user history logs', () => {
+    const db = new DatabaseSync(file);
+    db.prepare(`
+      INSERT INTO session (id, project_id, parent_id, directory, title, time_created, time_updated, summary_files, summary_additions, summary_deletions, agent, tokens_input)
+      VALUES ('ses-voice', 'proj-spa', NULL, ?, 'Voice chat', ?, ?, 0, 0, 0, 'build', 1)
+    `).run(live, NOW, NOW);
+    db.prepare(`INSERT INTO message (id, session_id, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?)`)
+      .run('msg-v1', 'ses-voice', NOW, NOW, JSON.stringify({ role: 'user' }));
+    db.prepare(`INSERT INTO part (id, message_id, session_id, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?, ?)`)
+      .run('prt-v1', 'msg-v1', 'ses-voice', NOW, NOW, JSON.stringify({
+        type: 'text',
+        text: wrapVoicePrompt('What pull requests are open?', 'Manager briefing header.')
+      }));
+    db.close();
+
+    const logs = loadSessionHistory('ses-voice').logs;
+    assert.equal(logs.length, 1);
+    assert.equal(logs[0]?.type, 'user_say');
+    assert.equal(logs[0]?.text, 'What pull requests are open?');
   });
 
   fs.rmSync(root, { recursive: true, force: true });

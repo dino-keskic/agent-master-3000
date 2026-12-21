@@ -5,10 +5,11 @@ import {
   sessionTabLabel,
   shortSessionLabel,
   shouldShowReturnBanner,
-  transcriptPending
+  transcriptPending,
+  viewedFolderGone
 } from '../../../shared/task/viewedSession.js';
 import { SubagentSession } from '../../../shared/sessions/types.js';
-import { BoardTask, TaskSessionLink } from '../../../shared/types.js';
+import { BoardTask, PendingPermission, TaskSessionLink } from '../../../shared/types.js';
 
 function task(overrides: Partial<BoardTask> = {}): BoardTask {
   return {
@@ -105,6 +106,90 @@ test('the session on screen', async (t) => {
     assert.equal(view.caller, undefined);
     assert.equal(view.runState, 'idle');
   });
+
+  await t.test('pendingRequest belongs only to the session with the request, never other sessions or subagent views', () => {
+    const forkReq: PendingPermission = {
+      type: 'permission',
+      requestId: 'req-fork',
+      askedAt: 10,
+      toolCall: { toolCallId: 'tc-1', name: 'bash', status: 'pending' },
+      options: []
+    };
+    const mainReq: PendingPermission = {
+      type: 'permission',
+      requestId: 'req-main',
+      askedAt: 20,
+      toolCall: { toolCallId: 'tc-2', name: 'edit', status: 'pending' },
+      options: []
+    };
+
+    const forkBlocked = task({
+      sessionId: 'ses_main',
+      runState: 'awaiting_input',
+      pendingRequest: forkReq,
+      sessions: [
+        link({ sessionId: 'ses_main', title: 'Main', runState: 'idle' }),
+        link({ sessionId: 'ses_fork', title: 'Fork', kind: 'btw', runState: 'awaiting_input', pendingRequest: forkReq })
+      ]
+    });
+    assert.equal(resolveViewedSession(forkBlocked, 'ses_fork').pendingRequest?.requestId, 'req-fork');
+    assert.equal(resolveViewedSession(forkBlocked, 'ses_main').pendingRequest, undefined);
+    assert.equal(
+      resolveViewedSession(forkBlocked, 'ses_sub', { ses_main: [subagent({ sessionId: 'ses_sub' })] }).pendingRequest,
+      undefined
+    );
+
+    const primaryBlocked = task({
+      sessionId: 'ses_main',
+      runState: 'awaiting_input',
+      pendingRequest: mainReq,
+      sessions: [
+        link({ sessionId: 'ses_main', title: 'Main', runState: 'awaiting_input' }),
+        link({ sessionId: 'ses_fork', title: 'Fork', kind: 'btw', runState: 'idle' })
+      ]
+    });
+    assert.equal(resolveViewedSession(primaryBlocked, 'ses_main').pendingRequest?.requestId, 'req-main');
+    assert.equal(resolveViewedSession(primaryBlocked, 'ses_fork').pendingRequest, undefined);
+    assert.equal(
+      resolveViewedSession(primaryBlocked, 'ses_sub', { ses_main: [subagent({ sessionId: 'ses_sub' })] }).pendingRequest,
+      undefined
+    );
+
+    const unlinkedBlocked = task({ runState: 'awaiting_input', pendingRequest: mainReq });
+    assert.equal(resolveViewedSession(unlinkedBlocked, undefined).pendingRequest?.requestId, 'req-main');
+  });
+
+  await t.test('otherAwaiting points to another waiting session when viewing an idle or running session', () => {
+    const runningMainView = resolveViewedSession(forked, 'ses_main');
+    assert.equal(runningMainView.otherAwaiting?.sessionId, 'ses_fork');
+
+    const forkView = resolveViewedSession(forked, 'ses_fork');
+    assert.equal(forkView.otherAwaiting, undefined);
+
+    const idleMainTask = task({
+      sessionId: 'ses_main',
+      runState: 'awaiting_input',
+      sessions: [
+        link({ sessionId: 'ses_main', title: 'Main', runState: 'idle' }),
+        link({ sessionId: 'ses_fork', title: 'Waiting fork', kind: 'btw', runState: 'awaiting_input' })
+      ]
+    });
+    assert.equal(resolveViewedSession(idleMainTask, 'ses_main').otherAwaiting?.sessionId, 'ses_fork');
+    assert.equal(
+      resolveViewedSession(idleMainTask, 'ses_sub', { ses_main: [subagent({ sessionId: 'ses_sub' })] }).otherAwaiting?.sessionId,
+      'ses_fork'
+    );
+
+    const noneAwaiting = task({
+      sessionId: 'ses_main',
+      runState: 'running',
+      sessions: [
+        link({ sessionId: 'ses_main', title: 'Main', runState: 'idle' }),
+        link({ sessionId: 'ses_fork', title: 'Fork', kind: 'btw', runState: 'running' })
+      ]
+    });
+    assert.equal(resolveViewedSession(noneAwaiting, 'ses_main').otherAwaiting, undefined);
+  });
 });
 
 test('session labels are clipped to something that still identifies them', () => {
@@ -187,4 +272,25 @@ test('return-to-current banner is shown only for archived side sessions', () => 
     ),
     false
   );
+});
+
+test('viewedFolderGone follows the viewed session folder when it has one', () => {
+  const mixedTask = task({
+    sessionId: 'ses_main',
+    cwdExists: false,
+    sessions: [
+      link({ sessionId: 'ses_main', title: 'Main' }),
+      link({ sessionId: 'ses_valid_side', title: 'Valid side', kind: 'btw', cwd: '/other/valid', cwdExists: true }),
+      link({ sessionId: 'ses_missing_side', title: 'Missing side', kind: 'btw', cwd: '/other/gone', cwdExists: false }),
+      link({ sessionId: 'ses_unprobed_side', title: 'Unprobed side', kind: 'btw', cwd: '/other/new' })
+    ]
+  });
+
+  assert.equal(viewedFolderGone(mixedTask, resolveViewedSession(mixedTask, 'ses_main')), true);
+  assert.equal(viewedFolderGone(mixedTask, resolveViewedSession(mixedTask, 'ses_valid_side')), false);
+  assert.equal(viewedFolderGone(mixedTask, resolveViewedSession(mixedTask, 'ses_unprobed_side')), false);
+
+  const healthyTask = { ...mixedTask, cwdExists: true };
+  assert.equal(viewedFolderGone(healthyTask, resolveViewedSession(healthyTask, 'ses_main')), false);
+  assert.equal(viewedFolderGone(healthyTask, resolveViewedSession(healthyTask, 'ses_missing_side')), true);
 });

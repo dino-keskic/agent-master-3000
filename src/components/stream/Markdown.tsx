@@ -3,10 +3,18 @@ import { Check, Copy } from 'lucide-react';
 import { MdBlock, MdInline, parseInline, parseMarkdown } from '../../../shared/transcript/markdown';
 import { highlight } from '../../../shared/transcript/highlight';
 import { parseFileToken, parseFileUrl, splitFileLinks } from '../../../shared/transcript/fileLinks';
-import { resolveMediaTarget } from '../../../shared/transcript/media';
+import { isMermaidLanguage } from '../../../shared/transcript/mermaid';
+import {
+  parseVideoPathToken,
+  resolveMediaTarget,
+  resolveVideoLink,
+  splitVideoLinks
+} from '../../../shared/transcript/media';
+import { copyText } from '../../app/clipboard';
 import { FileLink, useFileLinks } from './FileLinks';
 import { HighlightedCode } from './HighlightedCode';
 import { MediaLightbox } from './MediaLightbox';
+import { MermaidBlock } from './MermaidBlock';
 
 /**
  * Renders agent output.
@@ -42,7 +50,17 @@ function mediaFallbackLabel(alt: string, fallback: string): string {
   return clean.split(/[\\/]/).pop() || fallback;
 }
 
-function InlineMedia({ src, alt, links }: { src: string; alt: string; links: LinkOptions }) {
+function InlineMedia({
+  src,
+  alt,
+  links,
+  mono
+}: {
+  src: string;
+  alt: string;
+  links: LinkOptions;
+  mono?: boolean;
+}) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const resolved = resolveMediaTarget(src, { cwd: links.cwd, taskId: links.taskId });
@@ -50,7 +68,7 @@ function InlineMedia({ src, alt, links }: { src: string; alt: string; links: Lin
 
   if (!resolved || failed) {
     if (resolved?.localPath && links.enabled) {
-      return <FileLink target={{ path: resolved.localPath }} label={alt || resolved.localPath} />;
+      return <FileLink target={{ path: resolved.localPath }} label={alt || resolved.localPath} mono={mono} />;
     }
     if (/^https?:\/\//i.test(src)) {
       return (
@@ -59,7 +77,7 @@ function InlineMedia({ src, alt, links }: { src: string; alt: string; links: Lin
         </a>
       );
     }
-    return <>{alt || src}</>;
+    return mono ? <code>{alt || src}</code> : <>{alt || src}</>;
   }
 
   const label = mediaFallbackLabel(alt, resolved.localPath || src);
@@ -71,6 +89,7 @@ function InlineMedia({ src, alt, links }: { src: string; alt: string; links: Lin
           controls
           playsInline
           preload="metadata"
+          {...({ loading: 'lazy' } as Record<string, string>)}
           src={resolved.url}
           onError={() => setFailedSrc(src)}
           className="block max-h-80 max-w-full rounded-md border border-line bg-black"
@@ -108,7 +127,7 @@ function InlineMedia({ src, alt, links }: { src: string; alt: string; links: Lin
 }
 
 /** Plain prose, with any file reference in it lifted out as a link. */
-function renderText(text: string, key: string, links: LinkOptions): React.ReactNode {
+function renderFileText(text: string, key: string, links: LinkOptions): React.ReactNode {
   if (!links.enabled) return <React.Fragment key={key}>{text}</React.Fragment>;
   const parts = splitFileLinks(text, links.cwd);
   if (!parts.some((part) => part.kind === 'file')) {
@@ -127,6 +146,27 @@ function renderText(text: string, key: string, links: LinkOptions): React.ReactN
   );
 }
 
+/** Plain prose, with bare video paths embedded inline and file references linked. */
+function renderText(text: string, key: string, links: LinkOptions): React.ReactNode {
+  if (links.anchors !== false) {
+    const videoParts = splitVideoLinks(text, { cwd: links.cwd, taskId: links.taskId });
+    if (videoParts.some((part) => part.kind === 'video')) {
+      return (
+        <React.Fragment key={key}>
+          {videoParts.map((part, index) =>
+            part.kind === 'video' ? (
+              <InlineMedia key={index} src={part.target} alt={part.text} links={links} />
+            ) : (
+              renderFileText(part.text, `${key}-t${index}`, links)
+            )
+          )}
+        </React.Fragment>
+      );
+    }
+  }
+  return renderFileText(text, key, links);
+}
+
 function renderInline(nodes: MdInline[], keyPrefix: string, links: LinkOptions): React.ReactNode[] {
   return nodes.map((node, index) => {
     const key = `${keyPrefix}-${index}`;
@@ -135,6 +175,9 @@ function renderInline(nodes: MdInline[], keyPrefix: string, links: LinkOptions):
         return renderText(node.text, key, links);
 
       case 'code': {
+        if (links.anchors !== false && parseVideoPathToken(node.text, { cwd: links.cwd, taskId: links.taskId })) {
+          return <InlineMedia key={key} src={node.text} alt={node.text} links={links} mono />;
+        }
         const ref = links.enabled ? parseFileToken(node.text, links.cwd) : null;
         if (ref) return <FileLink key={key} target={ref} label={node.text} mono />;
         return <code key={key}>{node.text}</code>;
@@ -152,6 +195,9 @@ function renderInline(nodes: MdInline[], keyPrefix: string, links: LinkOptions):
       case 'link': {
         if (links.anchors === false) {
           return <React.Fragment key={key}>{renderInline(node.children, key, links)}</React.Fragment>;
+        }
+        if (resolveVideoLink(node.href, { cwd: links.cwd, taskId: links.taskId })) {
+          return <InlineMedia key={key} src={node.href} alt={plainText(node.children)} links={links} />;
         }
         if (/^file:\/\//i.test(node.href)) {
           const ref = links.enabled ? parseFileUrl(node.href) : null;
@@ -200,16 +246,11 @@ function CodeBlock({ code, lang }: { code: string; lang?: string }) {
   const lines = code === '' ? 0 : code.split('\n').length;
 
   const copy = () => {
-    // Typed as always present, but absent on insecure origins.
-    const clipboard = navigator.clipboard as Clipboard | undefined;
-    if (!clipboard) return;
-    void clipboard.writeText(code).then(
-      () => {
-        setCopied(true);
-        setTimeout(() => setCopied(false), 1400);
-      },
-      () => { /* a denied clipboard is not worth a notification */ }
-    );
+    void copyText(code).then((ok) => {
+      if (!ok) return;
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1400);
+    });
   };
 
   return (
@@ -251,7 +292,9 @@ function renderBlocks(blocks: MdBlock[], keyPrefix: string, links: LinkOptions):
       }
 
       case 'code':
-        return <CodeBlock key={key} code={block.code} lang={block.lang} />;
+        return isMermaidLanguage(block.lang)
+          ? <MermaidBlock key={key} code={block.code} />
+          : <CodeBlock key={key} code={block.code} lang={block.lang} />;
 
       case 'rule':
         return <hr key={key} />;

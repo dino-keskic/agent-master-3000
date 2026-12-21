@@ -1,8 +1,8 @@
-import React, { useState } from 'react';
+import React, { useId, useState } from 'react';
 import { Paper, Stack, Text } from '@mantine/core';
 import { OpenCodeAgent, OpenCodeModel } from '../../../shared/sessions/types';
 import { PermissionMode, PromptImage } from '../../../shared/types';
-import { dragHasFiles } from '../../../shared/composer/promptImages';
+import { dragHasFiles, selectPastedAttachments } from '../../../shared/composer/promptImages';
 import { ComposerMenuEntry } from '../../../shared/composer/menu';
 import { SlashCommand } from '../../../shared/composer/slashCommands';
 import { insertDictation } from '../../../shared/composer/dictation';
@@ -92,6 +92,7 @@ export const Composer: React.FC<ComposerProps> = ({
   extraActions,
   onStop
 }) => {
+  const menuId = useId();
   const field = usePromptField(value, onChange, textareaRef);
   const menu = useComposerMenu(value, field.cursor, cwd, slashCommands);
   const mentions = useMentionContext(value, field);
@@ -141,7 +142,8 @@ export const Composer: React.FC<ComposerProps> = ({
   /** Enter and the button do the same two things, in the same order. */
   const submit = () => {
     if (menu.open && menu.entries.length > 0) {
-      pick(menu.entries[menu.active] || menu.entries[0]!);
+      const entry = menu.active >= 0 ? menu.entries[menu.active] : undefined;
+      if (entry) pick(entry);
       return;
     }
     send();
@@ -183,6 +185,7 @@ export const Composer: React.FC<ComposerProps> = ({
             <CommandMenu
               entries={menu.entries}
               active={menu.active}
+              listboxId={menuId}
               loading={menu.loading}
               error={menu.error}
               emptyHint={menu.emptyHint}
@@ -200,10 +203,14 @@ export const Composer: React.FC<ComposerProps> = ({
             attachRef={field.attach}
             field={field}
             menu={menu}
+            menuId={menuId}
             onPick={pick}
             onSend={send}
             onPaste={(e) => {
-              const pasted = Array.from(e.clipboardData.files);
+              const pasted = selectPastedAttachments(
+                Array.from(e.clipboardData.files),
+                e.clipboardData.getData('text/plain')
+              );
               if (pasted.length > 0) {
                 e.preventDefault();
                 void images.add(pasted);

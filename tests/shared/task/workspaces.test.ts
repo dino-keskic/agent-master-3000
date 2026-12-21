@@ -41,15 +41,17 @@ test('two checkouts of one project are two workspaces', () => {
     inBoard({
       sessions: [
         link({ sessionId: 'main' }),
-        link({ sessionId: 'cut', cwd: '/code/agent-master-3000.worktrees/fix' })
+        link({ sessionId: 'cut', cwd: '/code/agent-master-3000.worktrees/fix' }),
+        link({ sessionId: 'central', cwd: '/home/me/.local/share/agent-master-3000/worktrees/agent-master-3000-000000/web-1' })
       ]
     }),
     projects
   );
-  assert.deepStrictEqual(list.map((w) => w.label), ['agent-master-3000', 'fix']);
+  assert.deepStrictEqual(list.map((w) => w.label), ['agent-master-3000', 'fix', 'web-1']);
   // A sibling checkout is still the project's, and says which one it is.
   assert.strictEqual(list[1]?.projectName, 'agent-master-3000');
   assert.strictEqual(list[1]?.isWorktree, true);
+  assert.strictEqual(list[2]?.isWorktree, true);
   assert.strictEqual(list[0]?.isWorktree, false);
 });
 

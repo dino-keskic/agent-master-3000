@@ -4,11 +4,13 @@ import { DatabaseSync } from 'node:sqlite';
  * OpenCode 2's database, made to read like OpenCode 1's.
  *
  * OpenCode 2 replaced the three tables every reader here is written against —
- * `session`, `message`, and `part` — with `session_v2` and `session_message`.
- * A message's parts live inside its own row now (`data.content[]`), and a
- * user prompt carries its text inline. Migrating a 1.x database copies the
- * history across and leaves the old tables where they were, frozen; from then
- * on only the new ones move.
+ * `session`, `message`, and `part` — with `session_v2`, `session_message`,
+ * and (in newer 2.x releases) `session_part`. Earlier 2.x stored an assistant
+ * message's parts inside its own row (`data.content[]`); newer 2.x stores them
+ * in `session_part` ordered by `ordinal` (leaving `data.content` empty), while
+ * a user prompt still carries its text inline. Migrating a 1.x database copies
+ * the history across and leaves the old tables where they were, frozen; from
+ * then on only the new ones move.
  *
  * Not every 1.x session makes it: the migration runs once, newest first, and a
  * row it chokes on stops it for good, while a 1.x install still writing to the
@@ -29,13 +31,23 @@ import { DatabaseSync } from 'node:sqlite';
 
 /** OpenCode 2's sessions table. Its presence is what makes a database 2.x. */
 export const V2_SESSION_TABLE = 'session_v2';
+/** OpenCode 2's split assistant parts table, present in newer 2.x releases. */
+export const V2_PART_TABLE = 'session_part';
 
-export function isV2Schema(db: DatabaseSync): boolean {
+function hasTable(db: DatabaseSync, table: string): boolean {
   try {
-    return !!db.prepare(`SELECT 1 FROM main.sqlite_master WHERE type = 'table' AND name = ?`).get(V2_SESSION_TABLE);
+    return !!db.prepare(`SELECT 1 FROM main.sqlite_master WHERE type = 'table' AND name = ?`).get(table);
   } catch {
     return false;
   }
+}
+
+export function isV2Schema(db: DatabaseSync): boolean {
+  return hasTable(db, V2_SESSION_TABLE);
+}
+
+export function hasV2PartTable(db: DatabaseSync): boolean {
+  return hasTable(db, V2_PART_TABLE);
 }
 
 /**
@@ -99,39 +111,67 @@ WHERE m.type IN ('user', 'assistant')`;
  * content blocks now; the text blocks, joined, are the same thing. Its times
  * were `start`/`end`, and `ran` is the moment the tool itself started.
  */
-const TOOL_PART = `json_object(
+function toolPartSql(expr: string): string {
+  return `json_object(
   'type', 'tool',
-  'tool', c.value ->> '$.name',
-  'callID', c.value ->> '$.id',
+  'tool', ${expr} ->> '$.name',
+  'callID', ${expr} ->> '$.id',
   'state', json_object(
-    'status', c.value ->> '$.state.status',
-    'input', c.value -> '$.state.input',
+    'status', ${expr} ->> '$.state.status',
+    'input', ${expr} -> '$.state.input',
     'output', COALESCE(
-      (SELECT group_concat(o.value ->> '$.text', '') FROM json_each(c.value, '$.state.content') o
+      (SELECT group_concat(o.value ->> '$.text', '') FROM json_each(${expr}, '$.state.content') o
        WHERE o.value ->> '$.type' = 'text'),
-      c.value ->> '$.state.error'),
-    'metadata', c.value -> '$.state.metadata',
-    'title', c.value ->> '$.state.input.description',
+      ${expr} ->> '$.state.error.message',
+      ${expr} ->> '$.state.error'),
+    'metadata', ${expr} -> '$.state.metadata',
+    'title', ${expr} ->> '$.state.input.description',
     'time', json_object(
-      'start', COALESCE(c.value ->> '$.time.ran', c.value ->> '$.time.created'),
-      'end', c.value ->> '$.time.completed')))`;
+      'start', COALESCE(${expr} ->> '$.time.ran', ${expr} ->> '$.time.created'),
+      'end', ${expr} ->> '$.time.completed')))`;
+}
 
-const REASONING_PART = `json_object(
+function reasoningPartSql(expr: string): string {
+  return `json_object(
   'type', 'reasoning',
-  'text', c.value ->> '$.text',
-  'time', json_object('start', c.value ->> '$.time.created', 'end', c.value ->> '$.time.completed'))`;
+  'text', ${expr} ->> '$.text',
+  'time', json_object('start', ${expr} ->> '$.time.created', 'end', ${expr} ->> '$.time.completed'))`;
+}
 
 /**
- * One row per entry in an answer's `content`, plus one text part per prompt.
+ * One row per entry in an answer's `content` (plus `main.session_part` when
+ * present), and one text part per prompt.
  *
- * Ids are the message's id and the entry's position, zero-padded: readers put
- * a message's parts in `id` order, and that order has to be the one the
- * entries were written in. For the same reason every part of a message is
- * dated by the message — most entries carry no time of their own, and dating
- * the few that do would shuffle them ahead of their neighbours. A part's
- * `time_updated` is its message's, which moves whenever any of it does.
+ * Ids carry the message id before `:` so `forkableMessageId` still resolves.
+ * Inline entries use `:` + 0-padded index; `session_part` rows use `:-` +
+ * 0-padded `ordinal` (ASCII `'-'` < `'0'`), matching OpenCode's `withParts`
+ * ordering (`session_part` before any trailing inline content) without id
+ * collisions.
+ *
+ * For the same reason every part of a message is dated by the message — most
+ * entries carry no time of their own, and dating the few that do would shuffle
+ * them ahead of their neighbours. A part's `time_updated` moves whenever
+ * either its message row or its `session_part` row does.
  */
-const PART_VIEW = `
+function partViewSql(hasParts: boolean): string {
+  const splitPartsBranch = hasParts
+    ? `\nUNION ALL
+SELECT p.message_id || ':-' || printf('%05d', p.ordinal) AS id,
+       p.message_id AS message_id,
+       p.session_id AS session_id,
+       m.time_created AS time_created,
+       MAX(COALESCE(m.time_updated, 0), COALESCE(p.time_updated, 0)) AS time_updated,
+       CASE COALESCE(p.data ->> '$.type', p.type)
+         WHEN 'tool' THEN ${toolPartSql('p.data')}
+         WHEN 'reasoning' THEN ${reasoningPartSql('p.data')}
+         ELSE json_set(p.data, '$.type', COALESCE(p.data ->> '$.type', p.type))
+       END AS data
+FROM main.session_part p
+JOIN main.session_message m ON m.id = p.message_id
+WHERE m.type = 'assistant'`
+    : '';
+
+  return `
 CREATE TEMP VIEW IF NOT EXISTS part AS
 SELECT m.id || ':text' AS id, m.id AS message_id, m.session_id, m.time_created, m.time_updated,
        json_object('type', 'text', 'text', m.data ->> '$.text') AS data
@@ -140,12 +180,13 @@ WHERE m.type = 'user'
 UNION ALL
 SELECT m.id || ':' || printf('%05d', c.key), m.id, m.session_id, m.time_created, m.time_updated,
        CASE c.value ->> '$.type'
-         WHEN 'tool' THEN ${TOOL_PART}
-         WHEN 'reasoning' THEN ${REASONING_PART}
+         WHEN 'tool' THEN ${toolPartSql('c.value')}
+         WHEN 'reasoning' THEN ${reasoningPartSql('c.value')}
          ELSE c.value
        END
 FROM main.session_message m, json_each(m.data, '$.content') c
-WHERE m.type = 'assistant'`;
+WHERE m.type = 'assistant' AND json_type(m.data, '$.content') = 'array'${splitPartsBranch}`;
+}
 
 /** The columns of one of `main`'s tables; none if it is not there. */
 function columnsOf(db: DatabaseSync, table: string): Set<string> {
@@ -175,9 +216,13 @@ function v1Branches(db: DatabaseSync): { session: string; message: string; part:
 }
 
 /** Give this connection the 1.x tables, if its database is 2.x. Returns whether it was. */
-export function installV2Views(db: DatabaseSync): boolean {
+export function installV2Views(db: DatabaseSync, options?: { replace?: boolean }): boolean {
   if (!isV2Schema(db)) return false;
+  if (options?.replace) {
+    db.exec(`DROP VIEW IF EXISTS temp.session;\nDROP VIEW IF EXISTS temp.message;\nDROP VIEW IF EXISTS temp.part;`);
+  }
   const v1 = v1Branches(db);
-  db.exec(`${SESSION_VIEW}${v1.session};\n${MESSAGE_VIEW}${v1.message};\n${PART_VIEW}${v1.part};`);
+  const partView = partViewSql(hasV2PartTable(db));
+  db.exec(`${SESSION_VIEW}${v1.session};\n${MESSAGE_VIEW}${v1.message};\n${partView}${v1.part};`);
   return true;
 }

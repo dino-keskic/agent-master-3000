@@ -1,6 +1,8 @@
 import { Express, Request, Response } from 'express';
 import { findColumn } from '../../shared/board/columns.js';
 import { resolveProjectRunPrompt } from '../../shared/board/projectColumnPrompts.js';
+import { isManagerTask } from '../../shared/manager/identity.js';
+import { buildVoiceScreenContext } from '../../shared/voice/voicePrompt.js';
 import { resolveImages } from '../board/attachments.js';
 import { IdParams, route } from '../http/app.js';
 import { taskStore } from '../board/taskStore.js';
@@ -56,15 +58,31 @@ export function registerTaskRunRoutes(app: Express, { publisher, orchestrator, t
 
   app.post('/api/tasks/:id/prompt', route(async (req: Request<IdParams>, res: Response) => {
     const { id } = req.params;
-    const { prompt, images } = req.body as { prompt?: string; images?: unknown };
+    const { prompt, images, voice, focusedTaskId, openTaskIds } = req.body as {
+      prompt?: string;
+      images?: unknown;
+      voice?: unknown;
+      focusedTaskId?: unknown;
+      openTaskIds?: unknown;
+    };
     const attached = resolveImages(images);
     if (!prompt && attached.length === 0) return res.status(400).json({ error: 'Prompt is required' });
 
     const task = taskStore.getTask(id);
     if (!task) return res.status(404).json({ error: 'Task not found' });
 
+    const voiceMode = voice === true;
+    const voiceContext = voiceMode && isManagerTask(id)
+      ? buildVoiceScreenContext(
+          taskStore.listLiveTasks(),
+          taskStore.getSettings().columns,
+          typeof focusedTaskId === 'string' ? focusedTaskId : undefined,
+          Array.isArray(openTaskIds) ? openTaskIds.filter((item): item is string => typeof item === 'string') : []
+        )
+      : undefined;
+
     liftPromptLinks(id, prompt, publisher);
-    void orchestrator.start(id, prompt || '', { images: attached });
+    void orchestrator.start(id, prompt || '', { images: attached, voiceMode, voiceContext });
     res.json(publisher.present(taskStore.getTask(id) || task));
   }));
 

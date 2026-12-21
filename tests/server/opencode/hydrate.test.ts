@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert';
 import fs from 'fs';
-import { hydrateTasks, overlayLiveStatus } from '../../../server/opencode/hydrate.js';
+import { hydrateTasks, noteDirectoryExists, overlayLiveStatus, withLiveStatus } from '../../../server/opencode/hydrate.js';
 import { getOpenCodeSession } from '../../../server/opencode/sessionList.js';
 import { AcpSessionSummary } from '../../../shared/sessions/types.js';
 import { BoardTask } from '../../../shared/types.js';
@@ -163,6 +163,65 @@ test('OpenCode task hydration', async (t) => {
     assert.strictEqual(getOpenCodeSession('ses-diff-yesterday')?.tokenCount, 92_000);
     assert.strictEqual(getOpenCodeSession('ses-diff-yesterday')?.cost, 16.4);
     assert.strictEqual(getOpenCodeSession('ses-diff-yesterday')?.subagentCount, 2);
+  });
+
+  await t.test('overlayLiveStatus probes side session cwd independently of task cwdExists', () => {
+    const task: BoardTask = {
+      id: 'TASK-3',
+      title: 'Split folders',
+      description: '',
+      prompt: 'p',
+      columnId: 'execute',
+      runState: 'idle',
+      model: 'x',
+      agent: 'Local',
+      thinkingLevel: 'default',
+      sessionId: 'ses_main',
+      cwd: '/gone-worktree',
+      cwdExists: false,
+      logs: [],
+      createdAt: 1,
+      updatedAt: 1,
+      sessions: [
+        { sessionId: 'ses_main', title: 'Main', kind: 'main', createdAt: 1 },
+        { sessionId: 'ses_side', title: 'Side', kind: 'btw', cwd: live, createdAt: 2 },
+        { sessionId: 'ses_bad_side', title: 'Bad side', kind: 'btw', cwd: '/also-gone', createdAt: 3 }
+      ]
+    };
+    const probes = new Map([
+      ['/gone-worktree', { exists: false, dirty: false, dirtyFiles: [] }],
+      [live, { exists: true, dirty: false, dirtyFiles: [] }],
+      ['/also-gone', { exists: false, dirty: false, dirtyFiles: [] }]
+    ]);
+    const hydrated = overlayLiveStatus(task, probes.get(task.cwd), undefined, [], new Map(), probes);
+    assert.strictEqual(hydrated.cwdExists, false);
+    assert.strictEqual(hydrated.sessions?.find((s) => s.sessionId === 'ses_side')?.cwdExists, true);
+    assert.strictEqual(hydrated.sessions?.find((s) => s.sessionId === 'ses_bad_side')?.cwdExists, false);
+  });
+
+  await t.test('noteDirectoryExists clears stale missing-folder probes immediately', async () => {
+    const missingDir = `${root}/moved-away`;
+    const task: BoardTask = {
+      id: 'TASK-4',
+      title: 'Moved',
+      description: '',
+      prompt: 'p',
+      columnId: 'execute',
+      runState: 'idle',
+      model: 'x',
+      agent: 'Local',
+      thinkingLevel: 'default',
+      cwd: missingDir,
+      logs: [],
+      createdAt: 1,
+      updatedAt: 1
+    };
+    const [before] = await hydrateTasks([task]);
+    assert.strictEqual(before!.cwdExists, false);
+
+    noteDirectoryExists(missingDir);
+    const refreshed = withLiveStatus({ ...task, cwdExists: false });
+    assert.strictEqual(refreshed.cwdExists, true);
   });
 
   fs.rmSync(root, { recursive: true, force: true });
