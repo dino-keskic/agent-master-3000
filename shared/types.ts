@@ -11,8 +11,9 @@
  */
 
 import { PromptImage } from './composer/promptImages.js';
+import { VrVisual } from './vr/visuals.js';
 
-export type { PromptImage };
+export type { PromptImage, VrVisual };
 
 /** Runtime overlay — independent of which column the card sits in. */
 export type TaskRunState = 'idle' | 'running' | 'error' | 'awaiting_input';
@@ -617,7 +618,10 @@ export type WebSocketMessage =
   | { type: 'ERROR'; taskId: string; task: BoardTask; message: string }
   | { type: 'TASK_AWAITING_INPUT'; taskId: string; task: BoardTask; request: PendingRequest }
   | { type: 'PROJECTS_UPDATED'; projects: ProjectFolder[] }
-  | { type: 'CONFIG_UPDATED' };
+  | { type: 'CONFIG_UPDATED' }
+  | { type: 'VR_VISUAL_UPDATED'; visual: VrVisual }
+  | { type: 'VR_VISUAL_DISMISSED'; visualId: string }
+  | { type: 'VR_VISUALS_CLEARED' };
 
 /** Variants that carry a full task snapshot the client should merge. */
 export type TaskSnapshotMessage = Extract<WebSocketMessage, { task: BoardTask }>;

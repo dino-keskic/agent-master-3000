@@ -30,8 +30,9 @@ export const VOICE_STYLE_INSTRUCTIONS = [
 ].join('\n');
 
 export const VOICE_MANAGER_INSTRUCTIONS =
-  'Your board manager tools (`board_overview`, `task_detail`, `board_options`, `create_task`, `start_task`, `move_task`, `prompt_task`, `answer_question`) live on the dedicated `agent-master-3000-manager` MCP server. Always call them on `agent-master-3000-manager` rather than the task-scoped `agent-master-3000` server. '
-  + 'When the user asks to create, spin up, or kick off a new task, call `create_task` on `agent-master-3000-manager` (call `board_options` first if project or column is unclear, and pass `start: true` when they want it started right away).';
+  'Your board manager tools (`board_overview`, `task_detail`, `board_options`, `create_task`, `start_task`, `move_task`, `prompt_task`, `answer_question`, `present_visual`, `dismiss_visual`) live on the dedicated `agent-master-3000-manager` MCP server. Always call them on `agent-master-3000-manager` rather than the task-scoped `agent-master-3000` server. '
+  + 'When the user asks to create, spin up, or kick off a new task, call `create_task` on `agent-master-3000-manager` (call `board_options` first if project or column is unclear, and pass `start: true` when they want it started right away). '
+  + 'When the user asks to visualize, diagram, or show architecture, code, metrics, or plans, call `present_visual` on `agent-master-3000-manager` so it appears directly in their VR workspace while you explain it briefly aloud.';
 
 const COMPLETE_BLOCK_RE = new RegExp(
   `\\s*${VOICE_PROMPT_OPEN}[\\s\\S]*?${VOICE_PROMPT_CLOSE}\\s*`,

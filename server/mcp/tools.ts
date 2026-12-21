@@ -173,6 +173,162 @@ const WORKSPACE_TOOLS = [
   }
 ] as const;
 
+/** Spatial holograms/panels rendered inside the user's Meta Quest VR workspace. */
+export const VR_VISUAL_TOOLS = [
+  {
+    name: 'present_visual',
+    description:
+      'Spawn or update an interactive 3D visual or spatial panel inside the user\'s Meta Quest VR workspace '
+      + 'while you talk or work. Use `graph` for architecture/dependency/flow diagrams (rendered as a 3D node-link '
+      + 'hologram), `code` for highlighted source or diffs, `chart` for 3D bar charts, `checklist` for live progress '
+      + 'steps, or `card` for concise summaries and metrics. Pass the same `id` to update a visual in place.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: {
+          type: 'string',
+          description: 'Optional stable id so subsequent calls update this visual in place.'
+        },
+        kind: {
+          type: 'string',
+          enum: ['graph', 'code', 'chart', 'checklist', 'card'],
+          description: 'Which 3D visualizer renders this item.'
+        },
+        title: { type: 'string', description: 'Short display title shown above the visual.' },
+        summary: { type: 'string', description: 'Optional one-line caption or takeaway.' },
+        slot: {
+          type: 'string',
+          enum: ['center', 'left', 'right', 'float'],
+          description: 'Optional placement hint around the user in VR.'
+        },
+        graph: {
+          type: 'object',
+          description: 'For kind="graph": 3D node-link diagram.',
+          properties: {
+            nodes: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  id: { type: 'string' },
+                  label: { type: 'string' },
+                  group: { type: 'string' },
+                  status: { type: 'string', enum: ['idle', 'running', 'done', 'warn', 'error'] },
+                  detail: { type: 'string' }
+                },
+                required: ['id', 'label']
+              }
+            },
+            edges: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  from: { type: 'string' },
+                  to: { type: 'string' },
+                  label: { type: 'string' }
+                },
+                required: ['from', 'to']
+              }
+            }
+          },
+          required: ['nodes']
+        },
+        code: {
+          type: 'object',
+          description: 'For kind="code": pass `content` (raw code or unified diff) or structured `lines`.',
+          properties: {
+            language: { type: 'string' },
+            filePath: { type: 'string' },
+            content: { type: 'string' },
+            lines: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  kind: { type: 'string', enum: ['ctx', 'add', 'del'] },
+                  text: { type: 'string' },
+                  lineNumber: { type: 'number' }
+                },
+                required: ['text']
+              }
+            }
+          }
+        },
+        chart: {
+          type: 'object',
+          description: 'For kind="chart": 3D bar chart series.',
+          properties: {
+            series: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  label: { type: 'string' },
+                  value: { type: 'number' },
+                  max: { type: 'number' },
+                  unit: { type: 'string' },
+                  color: { type: 'string' }
+                },
+                required: ['label', 'value']
+              }
+            }
+          },
+          required: ['series']
+        },
+        checklist: {
+          type: 'object',
+          description: 'For kind="checklist": interactive step tracker.',
+          properties: {
+            items: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  label: { type: 'string' },
+                  status: { type: 'string', enum: ['pending', 'in_progress', 'done', 'failed'] },
+                  detail: { type: 'string' }
+                },
+                required: ['label']
+              }
+            }
+          },
+          required: ['items']
+        },
+        card: {
+          type: 'object',
+          description: 'For kind="card": briefing or metric summary.',
+          properties: {
+            subtitle: { type: 'string' },
+            body: { type: 'string' },
+            metrics: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: { label: { type: 'string' }, value: { type: 'string' } },
+                required: ['label', 'value']
+              }
+            },
+            highlights: { type: 'array', items: { type: 'string' } }
+          }
+        }
+      },
+      required: ['kind', 'title']
+    }
+  },
+  {
+    name: 'dismiss_visual',
+    description: 'Dismiss one spatial VR visual by `id`, or pass `all: true` to clear the VR visual stage.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'The visual id returned by present_visual.' },
+        all: { type: 'boolean', description: 'Set true to clear every visual from the stage.' }
+      }
+    }
+  }
+] as const;
+
 /** Only the manager's sessions get these: they reach every task, not just their own. */
 export const MANAGER_TOOLS = [
   {
@@ -332,11 +488,12 @@ export const MANAGER_TOOLS = [
       },
       required: ['taskId']
     }
-  }
+  },
+  ...VR_VISUAL_TOOLS
 ] as const;
 
 /** Everything the board attaches to a task's session, in the order it is listed. */
-export const BOARD_MCP_TOOLS = [...CHANGELOG_TOOLS, ...LINK_TOOLS, ...WORKSPACE_TOOLS];
+export const BOARD_MCP_TOOLS = [...CHANGELOG_TOOLS, ...LINK_TOOLS, ...WORKSPACE_TOOLS, ...VR_VISUAL_TOOLS];
 
 /**
  * The tool list one session is offered. The manager has no changes, links or

@@ -1,5 +1,5 @@
 import { isArchived } from '../../shared/task/archive.js';
-import { BoardTask, PendingRequest, ProjectFolder, TaskLogItem } from '../../shared/types.js';
+import { BoardTask, PendingRequest, ProjectFolder, TaskLogItem, VrVisual } from '../../shared/types.js';
 import { LiveHub, stripLogs } from './hub.js';
 import { Presenter } from './presenter.js';
 import { taskStore } from '../board/taskStore.js';
@@ -87,6 +87,21 @@ export class BoardPublisher {
   /** OpenCode's model/agent lists changed under the board: clients re-read them. */
   configUpdated(): void {
     this.hub.send({ type: 'CONFIG_UPDATED' });
+  }
+
+  /** A spatial VR hologram or card was created or updated for attached headsets. */
+  vrVisualUpdated(visual: VrVisual): void {
+    this.hub.send({ type: 'VR_VISUAL_UPDATED', visual });
+  }
+
+  /** A spatial VR visual was dismissed from the stage. */
+  vrVisualDismissed(visualId: string): void {
+    this.hub.send({ type: 'VR_VISUAL_DISMISSED', visualId });
+  }
+
+  /** Every spatial VR visual was cleared from the stage. */
+  vrVisualsCleared(): void {
+    this.hub.send({ type: 'VR_VISUALS_CLEARED' });
   }
 
   /**

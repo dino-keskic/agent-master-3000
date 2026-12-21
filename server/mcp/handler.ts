@@ -1,5 +1,5 @@
 import { ChangelogResponseResult, normalizeChangelogResponses } from '../../shared/review/agentResponses.js';
-import { TaskLink } from '../../shared/types.js';
+import { TaskLink, VrVisual } from '../../shared/types.js';
 import { LEGACY_TOOL_STATUS } from './tools.js';
 import { BoardMcpContext, ToolResult, boardRequest, toolResult } from './request.js';
 import { handleManagerTool, isManagerTool } from './managerTools.js';
@@ -64,6 +64,33 @@ async function moveSession(input: Record<string, unknown>, ctx: BoardMcpContext)
   return toolResult(renderMove(result));
 }
 
+async function handleVrVisualTool(
+  name: string,
+  input: Record<string, unknown>,
+  ctx: BoardMcpContext
+): Promise<ToolResult> {
+  if (name === 'present_visual') {
+    const payload = {
+      ...input,
+      taskId: trimmed(input.taskId) || ctx.taskId
+    };
+    const res = (await boardRequest(ctx, 'POST', '/api/vr/visuals', payload)) as { visual?: VrVisual } | undefined;
+    const visual = res?.visual;
+    if (!visual) return toolResult('Presented visual.');
+    return toolResult(`Presented ${visual.kind} visual "${visual.title}" (id: ${visual.id}).`);
+  }
+
+  if (input.all === true) {
+    await boardRequest(ctx, 'DELETE', '/api/vr/visuals');
+    return toolResult('Cleared all VR visuals from the stage.');
+  }
+
+  const id = trimmed(input.id);
+  if (!id) return toolResult('Pass `id` to dismiss a visual, or `all: true` to clear the stage.', true);
+  await boardRequest(ctx, 'DELETE', `/api/vr/visuals/${encodeURIComponent(id)}`);
+  return toolResult(`Dismissed VR visual ${id}.`);
+}
+
 /**
  * One tool call, start to finish.
  *
@@ -82,6 +109,15 @@ export async function handleBoardTool(
 ): Promise<ToolResult> {
   if (!ctx.taskId) return toolResult('No task is bound to these board tools.', true);
   const input = args || {};
+
+  if (name === 'present_visual' || name === 'dismiss_visual') {
+    try {
+      return await handleVrVisualTool(name, input, ctx);
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      return toolResult(message, true);
+    }
+  }
 
   if (isManagerTool(name)) {
     if (!isManagerTask(ctx.taskId)) return toolResult(`${name} is only for the board's manager.`, true);

@@ -28,6 +28,16 @@ Thumbs.db
 # Docker sandbox scratch state
 sandbox/state/
 
-# Python bytecode
-__pycache__/
-*.py[cod]
+# Unity VR project generated artifacts
+vr/Library/
+vr/Temp/
+vr/Obj/
+vr/Build/
+vr/Logs/
+vr/UserSettings/
+vr/.utmp/
+vr/*.csproj
+vr/*.sln
+vr/*.slnx
+
+vr/mono_crash.*

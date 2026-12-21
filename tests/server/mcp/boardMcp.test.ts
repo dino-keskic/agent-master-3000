@@ -94,7 +94,7 @@ test('inside the desktop app the MCP entry runs on Electron as plain Node', () =
   assert.strictEqual(env(false).ELECTRON_RUN_AS_NODE, undefined);
 });
 
-test('the advertised tools are the comment ones, the link ones, and the workspace ones', () => {
+test('the advertised tools are the comment ones, the link ones, the workspace ones, and VR visuals', () => {
   assert.deepStrictEqual(
     BOARD_MCP_TOOLS.map((tool) => tool.name),
     [
@@ -104,7 +104,9 @@ test('the advertised tools are the comment ones, the link ones, and the workspac
       'save_task_links',
       'remove_task_link',
       'list_workspaces',
-      'move_session'
+      'move_session',
+      'present_visual',
+      'dismiss_visual'
     ]
   );
 });
@@ -408,4 +410,42 @@ test('move_session refuses a project id the board does not know', async () => {
   assert.match(failed.content[0]!.text, /list_workspaces/);
   // Nothing was cut and nothing was moved.
   assert.strictEqual(calls.filter((call) => call.method === 'POST').length, 0);
+});
+
+test('present_visual and dismiss_visual call the VR visuals API with the bound taskId', async () => {
+  const calls: { method: string; url: string; body?: Record<string, unknown> }[] = [];
+  const fetchFn: typeof fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    const method = init?.method || 'GET';
+    const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
+    calls.push({ method, url, body });
+    if (method === 'POST' && url.endsWith('/api/vr/visuals')) {
+      return new Response(JSON.stringify({ visual: { id: 'vis-1', kind: body.kind, title: body.title } }), { status: 201 });
+    }
+    if (method === 'DELETE' && url.endsWith('/api/vr/visuals/vis-1')) {
+      return new Response(JSON.stringify({ ok: true, id: 'vis-1' }), { status: 200 });
+    }
+    if (method === 'DELETE' && url.endsWith('/api/vr/visuals')) {
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ error: `unexpected ${method} ${url}` }), { status: 500 });
+  };
+  const ctx = { boardUrl: 'http://127.0.0.1:3002', taskId: 'TASK-42', fetchFn };
+
+  const shown = await handleBoardTool(
+    'present_visual',
+    { kind: 'card', title: 'Auth Flow', summary: 'Tokens rotate hourly' },
+    ctx
+  );
+  assert.notEqual(shown.isError, true);
+  assert.match(shown.content[0]!.text, /Presented card visual "Auth Flow" \(id: vis-1\)\./);
+  assert.strictEqual(calls[0]?.body?.taskId, 'TASK-42');
+
+  const dismissed = await handleBoardTool('dismiss_visual', { id: 'vis-1' }, ctx);
+  assert.notEqual(dismissed.isError, true);
+  assert.match(dismissed.content[0]!.text, /Dismissed VR visual vis-1\./);
+
+  const cleared = await handleBoardTool('dismiss_visual', { all: true }, ctx);
+  assert.notEqual(cleared.isError, true);
+  assert.match(cleared.content[0]!.text, /Cleared all VR visuals/);
 });

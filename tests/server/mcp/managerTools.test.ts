@@ -197,6 +197,33 @@ test('the manager cannot prompt itself, and a missing task is an error', async (
   assert.equal(missing.isError, true);
 });
 
+test('the manager can call present_visual and dismiss_visual', async () => {
+  const calls: { method: string; url: string; body?: Record<string, unknown> }[] = [];
+  const fetchFn: typeof fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    const method = init?.method || 'GET';
+    const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
+    calls.push({ method, url, body });
+    if (method === 'POST' && url.endsWith('/api/vr/visuals')) {
+      return new Response(JSON.stringify({ visual: { id: 'mgr-1', kind: 'chart', title: 'Spend' } }), { status: 201 });
+    }
+    if (method === 'DELETE' && url.endsWith('/api/vr/visuals/mgr-1')) {
+      return new Response(JSON.stringify({ ok: true, id: 'mgr-1' }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ error: 'unexpected' }), { status: 500 });
+  };
+  const ctx = { boardUrl: 'http://127.0.0.1:3002', taskId: MANAGER_TASK_ID, fetchFn };
+  const presented = await handleBoardTool(
+    'present_visual',
+    { kind: 'chart', title: 'Spend', chart: { series: [{ label: 'Today', value: 4.2 }] } },
+    ctx
+  );
+  assert.notEqual(presented.isError, true);
+  assert.strictEqual(calls[0]?.body?.taskId, MANAGER_TASK_ID);
+  const dismissed = await handleBoardTool('dismiss_visual', { id: 'mgr-1' }, ctx);
+  assert.notEqual(dismissed.isError, true);
+});
+
 test('board_options lists columns, projects, checkouts, and defaults', async () => {
   const { ctx } = fakeBoard();
   const result = await handleBoardTool('board_options', {}, ctx);

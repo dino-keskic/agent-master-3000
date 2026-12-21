@@ -21,6 +21,7 @@ import { registerTaskMoveRoutes } from './taskMove.js';
 import { registerTaskRoutes } from './tasks.js';
 import { registerTaskRunRoutes } from './taskRuns.js';
 import { registerToolRoutes } from './tools.js';
+import { registerVrRoutes } from './vr.js';
 import { registerWorkspaceRoutes } from './workspace.js';
 
 export type { RouteContext } from './context.js';
@@ -54,4 +55,5 @@ export function registerRoutes(app: Express, ctx: RouteContext): void {
   registerSpeechRoutes(app);
   registerAttachmentRoutes(app);
   registerRemoteAccessRoutes(app, ctx);
+  registerVrRoutes(app, ctx);
 }
