@@ -13,6 +13,7 @@ import {
   Settings,
   SunMoon,
   WandSparkles,
+  Glasses,
   Wrench
 } from 'lucide-react';
 import { PaletteCommand } from '../../../shared/palette/search';
@@ -41,6 +42,7 @@ export interface PaletteHandlers {
   onOpenSessionImport: () => void;
   onOpenSettings: () => void;
   onToggleVoice: () => void;
+  onEnterVr: () => void;
   onToggleTheme: () => void;
 }
 
@@ -53,6 +55,7 @@ export const PALETTE_ACTIONS: PaletteAction[] = [
   { id: 'new-task', title: 'Write a new task', keywords: 'create add ticket compose prompt', Icon: PenLine, run: (h) => h.onNewTask() },
   { id: 'manager', title: 'Talk to the manager', keywords: 'chat overview board assistant', Icon: Bot, run: (h) => h.onOpenManager() },
   { id: 'voice', title: 'Toggle voice mode', keywords: 'voice talk call mic hands-free speech conversation', hint: VOICE_SHORTCUT_LABEL, Icon: AudioLines, run: (h) => h.onToggleVoice() },
+  { id: 'vr', title: 'Open the VR call', keywords: 'vr webxr headset quest immersive voice', Icon: Glasses, run: (h) => h.onEnterVr() },
   { id: 'tools', title: 'Tools', keywords: 'mcp servers permissions enable disable catalog', Icon: Wrench, run: (h) => h.onOpenTools() },
   { id: 'agents', title: 'Agents', keywords: 'custom subagents personas markdown prompts', Icon: Bot, run: (h) => h.onOpenAgents() },
   { id: 'skills', title: 'Skills', keywords: 'slash commands skill.md workflows instructions', Icon: WandSparkles, run: (h) => h.onOpenSkills() },

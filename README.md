@@ -147,6 +147,11 @@ npm start                          # the same app as above, on 3737
   sampled at 2 fps by ffmpeg into one captioned contact sheet; local voice
   dictation (Parakeet via `uv` on Apple Silicon, or `whisper-server`); browser
   notifications when a task you are not looking at needs you or finishes.
+- **VR call.** "VR" in the top bar opens the voice call as a room
+  (WebXR, made for the Quest browser): your running tasks in front of you, what
+  each agent shows while it talks, and a sheet when one finishes or needs an
+  answer. A headset needs HTTPS, which remote access over Tailscale gives you.
+  On the dev server, `?emulate-xr` stands in a Quest 3.
 
 ## Screenshots
 

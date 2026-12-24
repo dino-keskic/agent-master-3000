@@ -19,6 +19,11 @@
   min-width: 0;
 }
 
+/* These are all worth a click, so the field gives way before they overlap it. */
+.topbar-side.justify-end {
+  min-width: max-content;
+}
+
 .topbar-field {
   display: flex;
   flex: 0 1 620px;

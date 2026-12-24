@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useMemo, useState } from 'react';
 import { useMantineColorScheme } from '@mantine/core';
 import { BoardTask } from '../../shared/types';
 import { activityCounts, boardSessionActivity } from '../../shared/task/sessions';
@@ -20,6 +20,7 @@ import { useOnboarding } from './useOnboarding';
 import { useOpenTasks } from './useOpenTasks';
 import { useManager } from './useManager';
 import { useTaskActions } from './useTaskActions';
+import { useVrMode } from './useVrMode';
 import { BoardOverlays } from './BoardOverlays';
 import { Header } from '../components/header/Header';
 import { useNewTaskDraft } from '../components/header/useNewTaskDraft';
@@ -36,6 +37,9 @@ import { useSetup } from '../components/setup/useSetup';
 import { VoiceDock } from '../components/voice/VoiceDock';
 import { VoiceControl, useVoiceConversation } from '../voice/useVoiceConversation';
 import { useVoiceShortcut } from '../voice/useVoiceShortcut';
+
+// three.js is bigger than the board, so it is fetched when VR is opened.
+const VrView = lazy(() => import('../components/vr/VrView'));
 
 /**
  * The board.
@@ -77,6 +81,7 @@ export const App: React.FC = () => {
     subscribeSocket: board.subscribeSocket,
     applySnapshot: board.applySnapshot
   });
+  const vr = useVrMode(voice, selection);
   const quietTaskIds = useMemo(
     () => (voice.active && voice.targetTask ? [voice.targetTask.id] : []),
     [voice.active, voice.targetTask]
@@ -121,6 +126,7 @@ export const App: React.FC = () => {
     columns: settings.columns,
     openTaskId,
     blocked:
+      vr.opened ||
       palette.opened ||
       newTaskOpen ||
       notifications.isPanelOpen ||
@@ -229,6 +235,7 @@ export const App: React.FC = () => {
         voicePhase={voice.phase}
         voiceShortcutHint={shortcutLabel}
         onToggleVoice={voice.toggle}
+        onEnterVr={vr.open}
         weekSpend={board.spend?.week.cost}
         spendReady={board.spend != null}
         onOpenSpend={overlays.spend.open}
@@ -314,6 +321,7 @@ export const App: React.FC = () => {
           onOpenSessionImport={overlays.sessionImport.open}
           onOpenSettings={overlays.settings.open}
           onToggleVoice={voice.toggle}
+          onEnterVr={vr.open}
           onToggleTheme={toggleColorScheme}
         />
       )}
@@ -347,7 +355,21 @@ export const App: React.FC = () => {
         onTaskArrived={showArrivedTask}
       />
 
-      {voice.active && <VoiceDock voice={voice} tasks={tasks} onSelectTask={selection.select} />}
+      {voice.active && !vr.opened && <VoiceDock voice={voice} tasks={tasks} onSelectTask={selection.select} />}
+      {vr.opened && (
+        <Suspense fallback={<div className="vr-view" role="status" aria-label="Opening VR" />}>
+          <VrView
+            tasks={board.tasks}
+            columns={settings.columns}
+            openTaskId={openTaskId}
+            voice={voice}
+            applySnapshot={board.applySnapshot}
+            onOpenTask={vr.openTask}
+            onShowAll={vr.showAll}
+            onClose={vr.close}
+          />
+        </Suspense>
+      )}
     </div>
   );
 };

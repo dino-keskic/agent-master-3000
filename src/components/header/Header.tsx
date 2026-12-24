@@ -1,6 +1,6 @@
 import React from 'react';
 import { Tooltip } from '@mantine/core';
-import { AudioLines, Bell, BellOff, Bot, Plus, Search, X } from 'lucide-react';
+import { AudioLines, Bell, BellOff, Bot, Glasses, Plus, Search, X } from 'lucide-react';
 import { TaskRunState } from '../../../shared/types';
 import { BoardLoadPhase, connectionLabel } from '../../../shared/board/load';
 import { ProjectFilterChip } from '../../../shared/board/projectFilter';
@@ -57,6 +57,7 @@ interface HeaderProps {
   voicePhase: VoicePhase;
   voiceShortcutHint?: string;
   onToggleVoice: () => void;
+  onEnterVr: () => void;
 
   /** This week's board-wide spend, once it has been read. */
   weekSpend?: number;
@@ -216,6 +217,12 @@ export const Header: React.FC<HeaderProps> = (props) => {
                 aria-hidden="true"
               />
             )}
+          </button>
+        </Tooltip>
+        <Tooltip label="Talk to the board in VR" withArrow>
+          <button type="button" className="hdr-btn" aria-label="Open the VR call" onClick={props.onEnterVr}>
+            <Glasses className="w-3.5 h-3.5" />
+            <span className="topbar-wide">VR</span>
           </button>
         </Tooltip>
         <Tooltip label="What the board has cost this week — open the spend report" withArrow>

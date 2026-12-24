@@ -1296,3 +1296,74 @@ pre.text-log-code {
     font-size: 12px !important;
   }
 }
+
+/* The VR call: over everything, the scene edge to edge and one bar to leave by. */
+/* The board underneath must not scroll, or show its scrollbar, behind the room. */
+body:has(.vr-view) {
+  overflow: hidden;
+}
+.vr-view {
+  position: fixed;
+  inset: 0;
+  z-index: 950;
+  outline: none;
+  background: #b9d5e4;
+}
+.vr-view canvas {
+  display: block;
+  touch-action: none;
+}
+.vr-bar {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  right: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  pointer-events: none;
+}
+.vr-bar > * {
+  pointer-events: auto;
+}
+.vr-note {
+  margin-right: auto;
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: #fffdf8;
+  color: #14203a;
+  font-size: 13px;
+}
+.vr-bar button {
+  height: 34px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 8px;
+  background: #fffdf8;
+  color: #14203a;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.vr-bar button:hover {
+  background: #fff;
+}
+.vr-bar button:focus-visible {
+  outline: 2px solid #1d57c9;
+  outline-offset: 2px;
+}
+.vr-bar .vr-enter {
+  background: #14203a;
+  color: #fffdf8;
+}
+.vr-bar .vr-enter:hover {
+  background: #22335a;
+}
+.vr-failed {
+  position: absolute;
+  inset: 40% 24px auto;
+  text-align: center;
+  color: #14203a;
+}
