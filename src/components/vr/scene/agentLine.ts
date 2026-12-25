@@ -36,7 +36,7 @@ export class AgentLine {
 
   constructor(private readonly still: boolean) {
     this.mesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.5, 0.2),
+      new THREE.PlaneGeometry(1.7, 0.2),
       new THREE.ShaderMaterial({
         vertexShader: VERTEX,
         fragmentShader: FRAGMENT,

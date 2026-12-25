@@ -7,15 +7,15 @@ import { Region } from './panel';
 import { VrTheme } from './theme';
 
 export const SHEET_WIDTH = 1600;
-export const SHEET_HEIGHT = 1080;
+export const SHEET_HEIGHT = 1000;
 
 const PAD = 72;
 const SANS = 'Inter, system-ui, -apple-system, "Segoe UI", sans-serif';
 const MONO = '"JetBrains Mono", ui-monospace, Menlo, monospace';
 const RADIUS = 36;
-const BUTTON_H = 92;
+const BUTTON_H = 100;
 const BUTTON_GAP = 20;
-const SCROLL_W = 84;
+const SCROLL_W = 92;
 
 export function sans(size: number, weight = 400): string {
   return `${weight} ${size}px ${SANS}`;
@@ -56,54 +56,86 @@ function write(
 function drawBlock(ctx: CanvasRenderingContext2D, block: Block, x: number, top: number, width: number, theme: VrTheme, regions: Region[]): number {
   switch (block.type) {
     case 'heading':
-      return write(ctx, block.text, { x, y: top + 14, width, size: 34, color: theme.soft, font: sans(34, 600) }) + 8;
+      return write(ctx, block.text, { x, y: top + 14, width, size: 38, color: theme.soft, font: sans(38, 600) }) + 8;
     case 'text':
-      return write(ctx, block.text, { x, y: top, width, size: 38, color: theme.tones[block.tone ?? 'plain'], font: sans(38) }) + 20;
+      return write(ctx, block.text, { x, y: top, width, size: 42, color: theme.tones[block.tone ?? 'plain'], font: sans(42) }) + 20;
     case 'bullet': {
       ctx.fillStyle = theme.tones[block.tone ?? 'plain'];
       ctx.beginPath();
-      ctx.arc(x + 12, top + 26, 8, 0, Math.PI * 2);
+      ctx.arc(x + 12, top + 30, 9, 0, Math.PI * 2);
       ctx.fill();
-      return write(ctx, block.text, { x: x + 42, y: top, width: width - 42, size: 38, color: theme.tones[block.tone ?? 'plain'], font: sans(38) }) + 10;
+      return write(ctx, block.text, { x: x + 42, y: top, width: width - 42, size: 42, color: theme.tones[block.tone ?? 'plain'], font: sans(42) }) + 10;
     }
     case 'code':
       return drawCode(ctx, block, x, top, width, theme);
     case 'table':
       return drawTable(ctx, block.rows, x, top, width, theme);
-    case 'task': {
-      const height = 128;
-      box(ctx, x, top + 14, 10, height - 28, 5, theme.tones[block.tone]);
-      const beadRoom = block.beads ? 250 : 0;
-      write(ctx, block.title, { x: x + 36, y: top + 12, width: width - 48 - beadRoom, size: 42, max: 1, color: theme.ink, font: sans(42, 600) });
-      write(ctx, block.detail, { x: x + 36, y: top + 68, width: width - 48, size: 34, max: 1, color: theme.tones[block.tone], font: sans(34) });
-      if (block.beads) drawBeads(ctx, block.beads.done, block.beads.total, x + width - 12, top + 38, theme);
-      ctx.fillStyle = theme.rule;
-      ctx.fillRect(x, top + height, width, 2);
-      regions.push({ x: x - 16, y: top, w: width + 32, h: height, action: { type: 'open-task', taskId: block.taskId } });
-      return top + height + 2;
-    }
+    case 'task':
+      return drawTasks(ctx, [block], x, top, width, theme, regions);
   }
 }
 
-/** Steps as beads while they can be counted at a glance, as a number after that. */
-function drawBeads(ctx: CanvasRenderingContext2D, done: number, total: number, right: number, y: number, theme: VrTheme) {
-  if (total > 8) {
-    ctx.font = sans(32, 600);
-    ctx.fillStyle = theme.soft;
-    ctx.textAlign = 'right';
-    ctx.fillText(`${done} of ${total}`, right, y + 10);
-    return;
+type TaskBlock = Extract<Block, { type: 'task' }>;
+
+/** Room for a progress bar only when some card in the run has one. */
+const CARD_H = 196;
+const CARD_H_PROGRESS = 240;
+const CARD_GAP = 24;
+
+/** Tasks as cards two abreast, so a glance takes in six; a lone one gets the whole width. */
+function drawTasks(ctx: CanvasRenderingContext2D, tasks: TaskBlock[], x: number, top: number, width: number, theme: VrTheme, regions: Region[]): number {
+  const columns = tasks.length > 1 ? 2 : 1;
+  const w = (width - CARD_GAP * (columns - 1)) / columns;
+  const cardH = tasks.some((task) => task.beads) ? CARD_H_PROGRESS : CARD_H;
+  tasks.forEach((task, i) => {
+    const left = x + (i % columns) * (w + CARD_GAP);
+    const y = top + Math.floor(i / columns) * (cardH + CARD_GAP);
+    const tone = theme.tones[task.tone];
+    // Only a task that wants something is outlined in its colour.
+    box(ctx, left + 2, y + 2, w - 4, cardH - 4, 28, theme.well, task.tone === 'waiting' || task.tone === 'bad' ? tone : undefined);
+    const inner = w - 84;
+    const titled = write(ctx, task.title, { x: left + 32, y: y + 22, width: inner, size: 42, leading: 1.18, max: 2, color: theme.ink, font: sans(42, 600) });
+    const room = task.beads ? 1 : 2;
+    write(ctx, task.detail, { x: left + 32, y: titled + 8, width: inner, size: 34, leading: 1.22, max: titled - y > 100 ? 1 : room, color: tone, font: sans(34, 500) });
+    if (task.beads) drawProgress(ctx, task.beads.done, task.beads.total, left + 32, y + cardH - 38, inner, theme);
+    regions.push({ x: left, y, w, h: cardH, action: { type: 'open-task', taskId: task.taskId } });
+  });
+  return top + Math.ceil(tasks.length / columns) * (cardH + CARD_GAP);
+}
+
+function drawProgress(ctx: CanvasRenderingContext2D, done: number, total: number, x: number, y: number, width: number, theme: VrTheme) {
+  ctx.font = sans(34, 500);
+  ctx.fillStyle = theme.soft;
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(`${done} of ${total}`, x + width, y + 6);
+  const bar = width - 140;
+  box(ctx, x, y, bar, 12, 6, theme.rule);
+  if (done > 0) box(ctx, x, y, Math.max(12, (bar * done) / total), 12, 6, theme.tones.good);
+}
+
+/** Runs of tasks are laid out together; everything else goes one under the other. */
+function drawBlocks(ctx: CanvasRenderingContext2D, blocks: Block[], x: number, top: number, width: number, theme: VrTheme, regions: Region[]): number {
+  let y = top;
+  let run: TaskBlock[] = [];
+  const flush = () => {
+    if (run.length) y = drawTasks(ctx, run, x, y, width, theme, regions);
+    run = [];
+  };
+  for (const block of blocks) {
+    if (block.type === 'task') {
+      run.push(block);
+      continue;
+    }
+    flush();
+    y = drawBlock(ctx, block, x, y, width, theme, regions);
   }
-  for (let i = 0; i < total; i++) {
-    ctx.beginPath();
-    ctx.arc(right - 10 - (total - 1 - i) * 28, y, 9, 0, Math.PI * 2);
-    ctx.fillStyle = i < done ? theme.tones.good : theme.rule;
-    ctx.fill();
-  }
+  flush();
+  return y;
 }
 
 function drawCode(ctx: CanvasRenderingContext2D, block: Extract<Block, { type: 'code' }>, x: number, top: number, width: number, theme: VrTheme): number {
-  const size = 30;
+  const size = 35;
   const leading = size * 1.45;
   ctx.font = `400 ${size}px ${MONO}`;
   const rows = block.lines.flatMap((line) =>
@@ -130,9 +162,9 @@ function drawTable(ctx: CanvasRenderingContext2D, rows: string[][], x: number, t
   const cell = width / columns;
   let y = top;
   rows.forEach((row, r) => {
-    const font = sans(32, r === 0 ? 600 : 400);
+    const font = sans(36, r === 0 ? 600 : 400);
     const color = r === 0 ? theme.soft : theme.ink;
-    const bottom = Math.max(...row.map((text, c) => write(ctx, text, { x: x + c * cell, y: y + 12, width: cell - 24, size: 32, max: 3, color, font })), y + 40);
+    const bottom = Math.max(...row.map((text, c) => write(ctx, text, { x: x + c * cell, y: y + 12, width: cell - 24, size: 36, max: 3, color, font })), y + 40);
     ctx.fillStyle = theme.rule;
     ctx.fillRect(x, bottom + 10, width, 2);
     y = bottom + 12;
@@ -155,9 +187,9 @@ export function paintSheet(ctx: CanvasRenderingContext2D, sheet: Sheet, theme: V
   box(ctx, SHEET_WIDTH / 2 - 90, 20, 180, 10, 5, theme.edge);
 
   const inner = SHEET_WIDTH - PAD * 2;
-  let y = write(ctx, sheet.title, { x: PAD, y: 56, width: inner - 110, size: 56, leading: 1.2, max: 2, color: theme.ink, font: sans(56, 700) });
+  let y = write(ctx, sheet.title, { x: PAD, y: 56, width: inner - 110, size: 62, leading: 1.15, max: 2, color: theme.ink, font: sans(62, 700) });
   if (sheet.subtitle) {
-    y = write(ctx, sheet.subtitle, { x: PAD, y: y + 4, width: inner - 110, size: 34, max: 1, color: theme.tones[sheet.tone === 'plain' ? 'soft' : sheet.tone], font: sans(34, 500) });
+    y = write(ctx, sheet.subtitle, { x: PAD, y: y + 12, width: inner - 110, size: 38, max: 1, color: theme.tones[sheet.tone === 'plain' ? 'soft' : sheet.tone], font: sans(38, 500) });
   }
   const closeX = SHEET_WIDTH - PAD - 60;
   ctx.strokeStyle = theme.soft;
@@ -171,14 +203,14 @@ export function paintSheet(ctx: CanvasRenderingContext2D, sheet: Sheet, theme: V
   ctx.stroke();
   regions.push({ x: closeX - 15, y: 41, w: 90, h: 90, action: { type: 'close', id: sheet.id } });
 
-  const viewTop = y + 22;
+  const viewTop = y + 34;
   const footer = layoutButtons(ctx, sheet, inner);
-  const viewBottom = SHEET_HEIGHT - (footer.height ? footer.height + 60 : 40);
+  const viewBottom = SHEET_HEIGHT - (footer.height ? footer.height + 72 : 40);
   const viewHeight = viewBottom - viewTop;
 
   // Off-screen pass for the height: whether it scrolls decides how wide it is.
   const flow = (width: number, from: number, into: Region[]) =>
-    sheet.blocks.reduce((at, block) => drawBlock(ctx, block, PAD, at, width, theme, into), from);
+    drawBlocks(ctx, sheet.blocks, PAD, from, width, theme, into);
   ctx.save();
   ctx.beginPath();
   ctx.rect(0, 0, 0, 0);
@@ -239,7 +271,7 @@ export function paintSheet(ctx: CanvasRenderingContext2D, sheet: Sheet, theme: V
 }
 
 function label(ctx: CanvasRenderingContext2D, text: string, cx: number, cy: number, width: number, color: string) {
-  ctx.font = sans(36, 600);
+  ctx.font = sans(42, 600);
   ctx.fillStyle = color;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
@@ -249,7 +281,7 @@ function label(ctx: CanvasRenderingContext2D, text: string, cx: number, cy: numb
 }
 
 function layoutButtons(ctx: CanvasRenderingContext2D, sheet: Sheet, inner: number) {
-  ctx.font = sans(36, 600);
+  ctx.font = sans(42, 600);
   let x = 0;
   let y = 0;
   const places = sheet.buttons.map((button) => {
@@ -266,21 +298,21 @@ function layoutButtons(ctx: CanvasRenderingContext2D, sheet: Sheet, inner: numbe
 }
 
 export const CAPTION_WIDTH = 1500;
-export const CAPTION_HEIGHT = 230;
+export const CAPTION_HEIGHT = 250;
 
 export function paintCaption(ctx: CanvasRenderingContext2D, caption: Caption, theme: VrTheme, accent: string): Region[] {
   box(ctx, 0, 0, CAPTION_WIDTH, CAPTION_HEIGHT, 40, theme.paper);
-  ctx.font = sans(32, 600);
+  ctx.font = sans(40, 600);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'alphabetic';
   ctx.fillStyle = caption.bad ? theme.tones.bad : accent;
-  ctx.fillText(caption.status, CAPTION_WIDTH / 2, 56, CAPTION_WIDTH - 80);
-  const size = 42;
+  ctx.fillText(caption.status, CAPTION_WIDTH / 2, 62, CAPTION_WIDTH - 80);
+  const size = 50;
   ctx.font = sans(size, caption.fromUser ? 400 : 500);
   ctx.fillStyle = caption.bad ? theme.tones.bad : caption.fromUser ? theme.soft : theme.ink;
   // The newest words are the ones being said, so a long line keeps its end.
   const lines = wrapText(caption.text, CAPTION_WIDTH - 120, (t) => ctx.measureText(t).width).slice(-2);
-  lines.forEach((line, i) => ctx.fillText(line, CAPTION_WIDTH / 2, (lines.length === 1 ? 140 : 116) + i * 58));
+  lines.forEach((line, i) => ctx.fillText(line, CAPTION_WIDTH / 2, (lines.length === 1 ? 156 : 134) + i * 64));
   return [];
 }
 
@@ -291,7 +323,7 @@ export interface ControlsState {
 }
 
 export const CONTROLS_WIDTH = 1500;
-export const CONTROLS_HEIGHT = 130;
+export const CONTROLS_HEIGHT = 140;
 
 export function paintControls(ctx: CanvasRenderingContext2D, state: ControlsState, theme: VrTheme): Region[] {
   const buttons: { label: string; action: Region['action']; danger?: boolean }[] = [
@@ -301,12 +333,13 @@ export function paintControls(ctx: CanvasRenderingContext2D, state: ControlsStat
     { label: state.night ? 'Day' : 'Night', action: { type: 'daylight' } },
     { label: 'End call', action: { type: 'end-call' }, danger: true }
   ];
-  box(ctx, 0, 0, CONTROLS_WIDTH, CONTROLS_HEIGHT, 44, theme.paper);
-  const w = (CONTROLS_WIDTH - 24) / buttons.length;
+  const gap = 18;
+  const w = (CONTROLS_WIDTH - gap * (buttons.length - 1)) / buttons.length;
   return buttons.map(({ label: text, action, danger }, i) => {
-    const x = 12 + i * w;
-    if (action.type === 'mute' && state.muted) box(ctx, x + 6, 14, w - 12, CONTROLS_HEIGHT - 28, 32, theme.well, theme.edge);
-    label(ctx, text, x + w / 2, CONTROLS_HEIGHT / 2, w - 30, danger ? theme.tones.bad : theme.ink);
-    return { x: x + 6, y: 14, w: w - 12, h: CONTROLS_HEIGHT - 28, action };
+    const x = i * (w + gap);
+    const held = action.type === 'mute' && state.muted;
+    box(ctx, x + 2, 2, w - 4, CONTROLS_HEIGHT - 4, 40, held ? theme.main : theme.paper, theme.edge);
+    label(ctx, text, x + w / 2, CONTROLS_HEIGHT / 2, w - 30, held ? theme.onMain : danger ? theme.tones.bad : theme.ink);
+    return { x, y: 0, w, h: CONTROLS_HEIGHT, action };
   });
 }

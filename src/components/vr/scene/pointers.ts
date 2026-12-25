@@ -36,9 +36,9 @@ export function createXrPointers(
   const beam = new THREE.CylinderGeometry(0.0012, 0.0022, 1, 6);
   beam.rotateX(-Math.PI / 2).translate(0, 0, -0.5);
   const dot = new THREE.SphereGeometry(0.008, 16, 12);
-  const body = new THREE.CapsuleGeometry(0.017, 0.085, 6, 14);
+  const body = new THREE.CapsuleGeometry(0.011, 0.075, 8, 20);
   body.rotateX(Math.PI / 2);
-  const shell = new THREE.MeshStandardMaterial({ color: '#e8ebf0', roughness: 0.55 });
+  const shell = new THREE.MeshStandardMaterial({ color: '#41545f', roughness: 0.4 });
   const materials: THREE.Material[] = [shell];
   const cleanups: (() => void)[] = [];
   // 'spheres' is drawn from primitives, so no model is fetched from a CDN.

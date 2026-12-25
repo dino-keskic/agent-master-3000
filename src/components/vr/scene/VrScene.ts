@@ -9,7 +9,7 @@
  */
 import * as THREE from 'three';
 import { Caption, LineMood } from '../../../../shared/vr/call';
-import { CAPTION_POSE, CONTROLS_POSE, LINE_POSE, Pose, clampScroll, sheetPose } from '../../../../shared/vr/placement';
+import { CAPTION_POSE, CONTROLS_POSE, FRONT_DISTANCE, LINE_POSE, Pose, clampScroll, renderScale, sheetPose } from '../../../../shared/vr/placement';
 import { Sheet } from '../../../../shared/vr/sheets';
 import { SheetId, kindOf } from '../../../../shared/vr/stage';
 import { AgentLine } from './agentLine';
@@ -30,7 +30,8 @@ import { Panel, Region, SceneAction } from './panel';
 import { Pointer, XrPointer, aimXr, createXrPointers } from './pointers';
 import { Daylight, THEMES } from './theme';
 
-const SHEET_METRES = 1.1;
+/** Wide enough that body text is about a degree and a half tall from where the user stands. */
+const SHEET_METRES = 1.7;
 const EYE_HEIGHT = 1.6;
 /** Metres the ray may wander before a press on a sheet counts as moving it. */
 const DRAG_SLACK = 0.025;
@@ -82,7 +83,7 @@ export class VrScene {
   private readonly look = { yaw: 0, pitch: 0 };
   private readonly watcher: ResizeObserver;
   private readonly unlisten: (() => void)[] = [];
-  private daylight: Daylight = 'day';
+  private daylight: Daylight = 'night';
   private lastCaption?: Caption;
   private lastControls: ControlsState = { voiceOn: false, muted: false, night: false };
   private mood: LineMood = 'off';
@@ -98,10 +99,12 @@ export class VrScene {
     this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
     this.renderer.xr.enabled = true;
     this.renderer.xr.setReferenceSpaceType('local-floor');
+    // three asks for the strongest foveation, which blurs all text not dead centre.
+    this.renderer.xr.setFoveation(0);
     const anisotropy = this.renderer.capabilities.getMaxAnisotropy();
     this.line = new AgentLine(still);
-    this.caption = new Panel(CAPTION_WIDTH, CAPTION_HEIGHT, 1, anisotropy);
-    this.controls = new Panel(CONTROLS_WIDTH, CONTROLS_HEIGHT, 0.9, anisotropy);
+    this.caption = new Panel(CAPTION_WIDTH, CAPTION_HEIGHT, 1.35, anisotropy, 1.45);
+    this.controls = new Panel(CONTROLS_WIDTH, CONTROLS_HEIGHT, 1.2, anisotropy, 1.22);
     place(this.line.mesh, LINE_POSE);
     place(this.caption.mesh, CAPTION_POSE);
     place(this.controls.mesh, CONTROLS_POSE);
@@ -118,7 +121,7 @@ export class VrScene {
     this.watcher = new ResizeObserver(() => this.resize());
     this.watcher.observe(canvas.parentElement!);
     this.resize();
-    this.setDaylight('day');
+    this.setDaylight('night');
     // Text drawn before the web fonts arrive would keep the fallback's shapes.
     void Promise.all(['400 38px Inter', '600 38px Inter', '700 38px Inter', '400 30px "JetBrains Mono"'].map((f) => document.fonts.load(f)))
       .then(() => this.repaint())
@@ -128,7 +131,7 @@ export class VrScene {
 
   setDaylight(daylight: Daylight): void {
     this.daylight = daylight;
-    this.landscape.setTheme(THEMES[daylight]);
+    this.landscape.setTheme(THEMES[daylight], daylight === 'night');
     this.line.setTheme(THEMES[daylight], daylight === 'night');
     this.lastControls = { ...this.lastControls, night: daylight === 'night' };
     this.repaint();
@@ -147,7 +150,7 @@ export class VrScene {
     sheets.forEach((sheet, index) => {
       let standing = this.standing.get(sheet.id);
       if (!standing) {
-        const panel = new Panel(SHEET_WIDTH, SHEET_HEIGHT, SHEET_METRES, this.renderer.capabilities.getMaxAnisotropy());
+        const panel = new Panel(SHEET_WIDTH, SHEET_HEIGHT, SHEET_METRES, this.renderer.capabilities.getMaxAnisotropy(), FRONT_DISTANCE);
         standing = { panel, sheet, index, scroll: 0, maxScroll: 0, painted: '' };
         this.standing.set(sheet.id, standing);
         const pose = sheetPose(index);
@@ -190,6 +193,7 @@ export class VrScene {
       this.resize();
       this.handlers.onSessionEnd();
     });
+    this.renderer.xr.setFramebufferScaleFactor(renderScale(XRWebGLLayer.getNativeFramebufferScaleFactor?.(session)));
     await this.renderer.xr.setSession(session);
     this.renderer.xr.getReferenceSpace()?.addEventListener('reset', () => this.recenter());
     this.recenter();
@@ -411,7 +415,7 @@ export class VrScene {
 
   /** Low enough that the controls are in the picture under the front sheet. */
   private basePitch(): number {
-    return -0.17;
+    return -0.13;
   }
 
   private resize(): void {
@@ -421,8 +425,8 @@ export class VrScene {
     this.renderer.setSize(clientWidth, clientHeight);
     this.camera.aspect = clientWidth / clientHeight;
     // A narrow window sees further up and down instead of losing the sides.
-    const across = 2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(25)) / this.camera.aspect);
-    this.camera.fov = Math.max(56, THREE.MathUtils.radToDeg(across));
+    const across = 2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(34)) / this.camera.aspect);
+    this.camera.fov = Math.max(70, THREE.MathUtils.radToDeg(across));
     this.camera.updateProjectionMatrix();
   }
 

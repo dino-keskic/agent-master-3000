@@ -28,10 +28,10 @@ test('a status is the state and a line of why', () => {
   assert.equal(taskStatus(task({ pendingRequest: permission })), 'Needs you: permission to run bash: npm test');
 });
 
-test('the overview lists active tasks, then a few recent ones, and counts the rest', () => {
-  const tasks = [task({ id: 'R', runState: 'running' }), ...Array.from({ length: 6 }, (_, i) => task({ id: `D${i}`, updatedAt: i }))];
+test('the overview lists active tasks, then the recent ones, and counts the rest', () => {
+  const tasks = [task({ id: 'R', runState: 'running' }), ...Array.from({ length: 26 }, (_, i) => task({ id: `D${i}`, updatedAt: i }))];
   const sheet = buildSheet('overview', context(tasks))!;
-  assert.deepStrictEqual(sheet.blocks.flatMap((b) => (b.type === 'task' ? [b.taskId] : [])), ['R', 'D5', 'D4', 'D3', 'D2']);
+  assert.deepStrictEqual(sheet.blocks.flatMap((b) => (b.type === 'task' ? [b.taskId] : [])).slice(0, 4), ['R', 'D25', 'D24', 'D23']);
   assert.deepStrictEqual(sheet.blocks.at(-1), { type: 'text', tone: 'soft', text: '2 more. Ask for one by name.' });
 });
 

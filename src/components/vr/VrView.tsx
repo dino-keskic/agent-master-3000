@@ -32,7 +32,7 @@ export const VrView: React.FC<VrViewProps> = ({ onClose, ...options }) => {
   const [scene, setScene] = useState<VrScene>();
   const [failed, setFailed] = useState<string>();
   const [inHeadset, setInHeadset] = useState(false);
-  const [daylight, setDaylight] = useState<Daylight>('day');
+  const [daylight, setDaylight] = useState<Daylight>('night');
 
   const toggleMute = () => (voice.active ? voice.toggleMute() : voice.toggle());
   const onAction = (action: Exclude<SceneAction, { type: 'scroll' | 'recenter' }>) => {

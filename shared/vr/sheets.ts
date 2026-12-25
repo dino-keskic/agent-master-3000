@@ -44,7 +44,7 @@ export interface SheetContext {
   changes: Record<string, ChangesState>;
 }
 
-const OVERVIEW_RESTING = 4;
+const OVERVIEW_RESTING = 24;
 const NUMBER_WORDS = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine'];
 
 function count(n: number, one: string, many: string): string {

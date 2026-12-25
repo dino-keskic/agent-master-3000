@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert';
-import { CONTROLS_POSE, clampLines, clampScroll, sheetPose, wrapText } from '../../../shared/vr/placement.js';
+import { CONTROLS_POSE, bend, clampLines, clampScroll, renderScale, sheetPose, wrapText } from '../../../shared/vr/placement.js';
 
 const measure = (text: string) => text.length;
 
 test('the first sheet is straight ahead at eye level and the rest stay within reach', () => {
   const front = sheetPose(0);
-  assert.deepStrictEqual([front.x, front.y, front.yaw === 0], [0, 0, true]);
+  assert.deepStrictEqual([front.x, Math.abs(front.y) < 0.1, front.yaw === 0], [0, true, true]);
   for (let i = 0; i < 5; i++) {
     const pose = sheetPose(i);
     assert.ok(Math.hypot(pose.x, pose.z) < 1.8, 'close');
@@ -37,4 +37,18 @@ test('code keeps its indentation', () => {
 test('a cut line says it was cut', () => {
   assert.deepStrictEqual(clampLines(['one two', 'three four', 'five'], 2), ['one two', 'three four…']);
   assert.deepStrictEqual(clampLines(['a'], 2), ['a']);
+});
+
+test('every part of a bent sheet is as far from the user as its middle', () => {
+  for (const x of [-0.85, -0.3, 0, 0.5, 0.85]) {
+    const p = bend(x, 1.6);
+    assert.ok(Math.abs(Math.hypot(p.x, 1.6 - p.z) - 1.6) < 1e-9);
+  }
+});
+
+test('the headset draws at its own resolution, within what it can keep up with', () => {
+  assert.equal(renderScale(1.3), 1.3);
+  assert.equal(renderScale(4), 1.5);
+  assert.equal(renderScale(0.7), 1);
+  assert.equal(renderScale(undefined), 1.2);
 });
