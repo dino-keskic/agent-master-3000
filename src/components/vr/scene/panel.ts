@@ -39,6 +39,14 @@ const SHARP_MAP = `
     + texture2D(map, vMapUv + mapB, -1.0) + texture2D(map, vMapUv - mapB, -1.0));
 `;
 
+/** Corner of the lit area, in canvas units, so the light stays inside a rounded button. */
+const LIT_CORNER = 40;
+const ROUNDED = `
+  float corner = min(${LIT_CORNER.toFixed(1)}, 0.5 * min(litSize.x, litSize.y));
+  vec2 past = max(abs(vUv - 0.5) * litSize - litSize * 0.5 + corner, 0.0);
+  diffuseColor.a *= 1.0 - smoothstep(-1.5, 0.5, length(past) - corner);
+`;
+
 /** Lays a grid over a rectangle of the bent surface, in metres from its centre. */
 function lay(geometry: THREE.PlaneGeometry, radius: number, x: number, y: number, w: number, h: number): void {
   const at = geometry.getAttribute('position');
@@ -56,6 +64,7 @@ export class Panel {
   regions: Region[] = [];
   private readonly texture: THREE.CanvasTexture;
   private lit?: Region;
+  private readonly litSize = { value: new THREE.Vector2(1, 1) };
   private readonly highlight: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
 
   constructor(
@@ -82,6 +91,11 @@ export class Panel {
       new THREE.PlaneGeometry(1, 1, SEGMENTS, 1),
       new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.14, depthWrite: false, toneMapped: false })
     );
+    this.highlight.material.defines = { USE_UV: '' };
+    this.highlight.material.onBeforeCompile = (shader) => {
+      shader.uniforms.litSize = this.litSize;
+      shader.fragmentShader = `uniform vec2 litSize;\n${shader.fragmentShader.replace('#include <map_fragment>', ROUNDED)}`;
+    };
     this.highlight.position.z = 0.003;
     // Its shape changes with what it lights, so its first bounds would be wrong.
     this.highlight.frustumCulled = false;
@@ -113,6 +127,7 @@ export class Panel {
     this.highlight.material.color.set(color);
     if (region === this.lit) return;
     this.lit = region;
+    this.litSize.value.set(region.w, region.h);
     const x = (region.x + region.w / 2 - this.width / 2) * unit;
     const y = (this.height / 2 - region.y - region.h / 2) * unit;
     lay(this.highlight.geometry, this.radius, x, y, region.w * unit, region.h * unit);
